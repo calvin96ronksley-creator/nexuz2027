@@ -1,24 +1,26 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { adminAuth } from './src/lib/firebase-admin.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
+  completeUserSetup,
+  getOrCreateUserByUid,
   getRecentChatMessages,
-  getUserBySessionToken,
-  loginAccount,
-  logoutSession,
-  parseCharacter,
+  getUserByUid,
+  normalizeCharacter,
   recordChatMessage,
-  registerAccount,
-  saveCharacterSnapshot,
+  saveCharacterByUid,
   toPublicUser,
-  type OnlineCharacterSnapshot,
   type OnlineRole,
-} from './server/db.ts';
+} from './src/db/repository.ts';
+import type { StoredCharacterJson } from './src/db/schema.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = '0.0.0.0';
+const HOST = process.env.HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 const VALID_ROLES = new Set<OnlineRole>(['Krieger', 'Magier', 'Waldläufer', 'Kleriker']);
@@ -37,12 +39,16 @@ function sanitizeArray(val: unknown, maxLen: number): unknown[] {
   return val.slice(0, maxLen);
 }
 
+function asValidRole(role: string): OnlineRole {
+  return VALID_ROLES.has(role as OnlineRole) ? (role as OnlineRole) : 'Krieger';
+}
+
 function sanitizeCharacterPayload(
   raw: unknown,
   username: string,
   role: OnlineRole,
-  fallback: OnlineCharacterSnapshot,
-): OnlineCharacterSnapshot {
+  fallback: StoredCharacterJson,
+): StoredCharacterJson {
   if (!raw || typeof raw !== 'object') return fallback;
   const src = raw as Record<string, unknown>;
 
@@ -111,44 +117,9 @@ function sanitizeCharacterPayload(
   };
 }
 
-// Simple in-memory rate limiter for auth endpoints
-const authAttempts = new Map<string, { count: number; resetAt: number }>();
-function checkAuthRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const entry = authAttempts.get(ip);
-  if (!entry || entry.resetAt <= now) {
-    authAttempts.set(ip, { count: 1, resetAt: now + 60_000 });
-    return true;
-  }
-  if (entry.count >= 25) return false;
-  entry.count += 1;
-  return true;
-}
-
-function extractBearerToken(req: express.Request): string | null {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  return header.slice(7).trim() || null;
-}
-
-function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction): void {
-  const token = extractBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Nicht angemeldet.' });
-    return;
-  }
-  const user = getUserBySessionToken(token);
-  if (!user) {
-    res.status(401).json({ error: 'Sitzung abgelaufen. Bitte erneut anmelden.' });
-    return;
-  }
-  (req as express.Request & { authUser?: ReturnType<typeof getUserBySessionToken>; authToken?: string }).authUser = user;
-  (req as express.Request & { authUser?: ReturnType<typeof getUserBySessionToken>; authToken?: string }).authToken = token;
-  next();
-}
-
 interface ActivePlayerState {
-  id: string;
+  dbId: number;
+  id: string; // Firebase UID
   username: string;
   role: OnlineRole;
   level: number;
@@ -225,90 +196,81 @@ async function startServer(): Promise<void> {
     res.json({ count: list.length, players: list });
   });
 
-  app.post('/api/auth/register', (req, res) => {
-    if (!checkAuthRateLimit(req.ip || 'local')) {
-      res.status(429).json({ error: 'Zu viele Anfragen. Bitte warte kurz.' });
-      return;
+  app.get('/api/character', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const row = await getOrCreateUserByUid(uid, email);
+      const role = asValidRole(row.role);
+      const character = normalizeCharacter(row.characterJson, row.username ?? 'Held', role);
+      res.json({
+        user: toPublicUser(row),
+        character,
+        needsSetup: !row.setupCompleted || !row.username,
+      });
+    } catch (error) {
+      console.error('Failed to load character:', error);
+      const message = error instanceof Error ? error.message : 'Charakter konnte nicht geladen werden.';
+      res.status(500).json({ error: message });
     }
-
-    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const roleRaw = typeof req.body?.role === 'string' ? req.body.role : 'Krieger';
-    const role: OnlineRole = VALID_ROLES.has(roleRaw as OnlineRole) ? (roleRaw as OnlineRole) : 'Krieger';
-
-    if (!USERNAME_RE.test(username)) {
-      res.status(400).json({ error: 'Spielername: 3–20 Zeichen (Buchstaben, Zahlen, _ oder -).' });
-      return;
-    }
-    if (password.length < 6 || password.length > 128) {
-      res.status(400).json({ error: 'Passwort muss mindestens 6 Zeichen lang sein.' });
-      return;
-    }
-
-    const result = registerAccount(username, password, role);
-    if (!result.ok) {
-      res.status(409).json({ error: result.message });
-      return;
-    }
-    res.status(201).json({
-      token: result.token,
-      user: result.user,
-      character: result.character,
-    });
   });
 
-  app.post('/api/auth/login', (req, res) => {
-    if (!checkAuthRateLimit(req.ip || 'local')) {
-      res.status(429).json({ error: 'Zu viele Anfragen. Bitte warte kurz.' });
-      return;
-    }
+  app.post('/api/character/setup', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const roleRaw = typeof req.body?.role === 'string' ? req.body.role : 'Krieger';
+      const role = asValidRole(roleRaw);
 
-    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!USERNAME_RE.test(username)) {
+        res.status(400).json({ error: 'Spielername: 3–20 Zeichen (Buchstaben, Zahlen, _ oder -).' });
+        return;
+      }
 
-    if (!username || !password) {
-      res.status(400).json({ error: 'Bitte Spielername und Passwort eingeben.' });
-      return;
-    }
+      const result = await completeUserSetup(uid, email, username, role);
+      if (!result.ok) {
+        res.status(409).json({ error: result.message });
+        return;
+      }
 
-    const result = loginAccount(username, password);
-    if (!result.ok) {
-      res.status(401).json({ error: result.message });
-      return;
+      const savedRole = asValidRole(result.user.role);
+      res.status(200).json({
+        user: toPublicUser(result.user),
+        character: normalizeCharacter(result.user.characterJson, result.user.username ?? username, savedRole),
+        needsSetup: false,
+      });
+    } catch (error) {
+      console.error('Failed to setup character:', error);
+      const message = error instanceof Error ? error.message : 'Held konnte nicht erstellt werden.';
+      res.status(500).json({ error: message });
     }
-    res.json({
-      token: result.token,
-      user: result.user,
-      character: result.character,
-    });
   });
 
-  app.post('/api/auth/logout', (req, res) => {
-    const token = extractBearerToken(req);
-    if (token) logoutSession(token);
-    res.json({ ok: true });
-  });
+  app.put('/api/character', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const user = await getUserByUid(uid);
+      if (!user || !user.setupCompleted || !user.username) {
+        res.status(400).json({ error: 'Bitte erstelle zuerst deinen Helden.' });
+        return;
+      }
+      const role = asValidRole(user.role);
+      const current = normalizeCharacter(user.characterJson, user.username, role);
+      const sanitized = sanitizeCharacterPayload(req.body?.character, user.username, role, current);
+      await saveCharacterByUid(uid, sanitized);
 
-  app.get('/api/character', requireAuth, (req, res) => {
-    const authUser = (req as express.Request & { authUser: NonNullable<ReturnType<typeof getUserBySessionToken>> }).authUser;
-    res.json({
-      user: toPublicUser(authUser),
-      character: parseCharacter(authUser),
-    });
-  });
+      const active = activePlayers.get(uid);
+      if (active) {
+        active.level = sanitized.level;
+      }
 
-  app.put('/api/character', requireAuth, (req, res) => {
-    const authUser = (req as express.Request & { authUser: NonNullable<ReturnType<typeof getUserBySessionToken>> }).authUser;
-    const current = parseCharacter(authUser);
-    const sanitized = sanitizeCharacterPayload(req.body?.character, authUser.username, authUser.role, current);
-    saveCharacterSnapshot(authUser.id, sanitized);
-
-    const active = activePlayers.get(authUser.id);
-    if (active) {
-      active.level = sanitized.level;
+      res.json({ ok: true, savedAt: Date.now() });
+    } catch (error) {
+      console.error('Failed to save character:', error);
+      const message = error instanceof Error ? error.message : 'Charakter konnte nicht gespeichert werden.';
+      res.status(500).json({ error: message });
     }
-
-    res.json({ ok: true, savedAt: Date.now() });
   });
 
   const server = http.createServer(app);
@@ -322,7 +284,7 @@ async function startServer(): Promise<void> {
       }
     }, 8000);
 
-    ws.on('message', (data) => {
+    ws.on('message', async (data) => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
@@ -335,59 +297,71 @@ async function startServer(): Promise<void> {
           ws.close(4002, 'Unauthorized');
           return;
         }
-        const user = getUserBySessionToken(msg.token);
-        if (!user) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(msg.token);
+          const user = await getUserByUid(decoded.uid);
+          if (!user || !user.setupCompleted || !user.username) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Held noch nicht eingerichtet.' }));
+            ws.close(4003, 'Profile incomplete');
+            return;
+          }
+          clearTimeout(authTimeout);
+
+          // Disconnect previous live socket for same account cleanly
+          const prev = activePlayers.get(user.uid);
+          if (prev && prev.ws !== ws) {
+            try {
+              prev.ws.close(4004, 'Replaced by new login');
+            } catch {
+              // ignore
+            }
+            broadcastToZone(prev.zone, { type: 'player:left', id: prev.id }, prev.id);
+          }
+
+          const role = asValidRole(user.role);
+          const character = normalizeCharacter(user.characterJson, user.username, role);
+          const startZone = 'town';
+          const state: ActivePlayerState = {
+            dbId: user.id,
+            id: user.uid,
+            username: user.username,
+            role,
+            level: character.level,
+            zone: startZone,
+            x: 448,
+            y: 352,
+            facing: 'down',
+            isMoving: false,
+            updatedAt: Date.now(),
+            ws,
+            lastChatAt: 0,
+          };
+          authedUserId = user.uid;
+          activePlayers.set(user.uid, state);
+
+          const zonePeers = Array.from(activePlayers.values())
+            .filter((p) => p.zone === state.zone && p.id !== state.id)
+            .map(publicPlayerState);
+
+          const chatHistory = await getRecentChatMessages(state.zone, 20);
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'welcome',
+              selfId: state.id,
+              zone: state.zone,
+              onlineCount: activePlayers.size,
+              players: zonePeers,
+              chatHistory,
+            }));
+          }
+
+          broadcastToZone(state.zone, { type: 'player:joined', player: publicPlayerState(state) }, state.id);
+          broadcastGlobalCount();
+        } catch (error) {
+          console.error('WebSocket auth failed:', error);
           ws.send(JSON.stringify({ type: 'error', message: 'Sitzung ungültig.' }));
           ws.close(4003, 'Invalid session');
-          return;
         }
-        clearTimeout(authTimeout);
-
-        // Kick any previous live connection for this same account cleanly
-        const prev = activePlayers.get(user.id);
-        if (prev && prev.ws !== ws) {
-          try {
-            prev.ws.close(4004, 'Replaced by new login');
-          } catch {
-            // ignore
-          }
-          broadcastToZone(prev.zone, { type: 'player:left', id: prev.id }, prev.id);
-        }
-
-        const character = parseCharacter(user);
-        const startZone = 'town';
-        const state: ActivePlayerState = {
-          id: user.id,
-          username: user.username,
-          role: user.role,
-          level: character.level,
-          zone: startZone,
-          x: 448,
-          y: 352,
-          facing: 'down',
-          isMoving: false,
-          updatedAt: Date.now(),
-          ws,
-          lastChatAt: 0,
-        };
-        authedUserId = user.id;
-        activePlayers.set(user.id, state);
-
-        const zonePeers = Array.from(activePlayers.values())
-          .filter((p) => p.zone === state.zone && p.id !== state.id)
-          .map(publicPlayerState);
-
-        ws.send(JSON.stringify({
-          type: 'welcome',
-          selfId: state.id,
-          zone: state.zone,
-          onlineCount: activePlayers.size,
-          players: zonePeers,
-          chatHistory: getRecentChatMessages(state.zone, 20),
-        }));
-
-        broadcastToZone(state.zone, { type: 'player:joined', player: publicPlayerState(state) }, state.id);
-        broadcastGlobalCount();
         return;
       }
 
@@ -436,12 +410,15 @@ async function startServer(): Promise<void> {
           .filter((p) => p.zone === nextZone && p.id !== player.id)
           .map(publicPlayerState);
 
-        ws.send(JSON.stringify({
-          type: 'zone:snapshot',
-          zone: nextZone,
-          players: peers,
-          chatHistory: nextZone === 'town' ? getRecentChatMessages('town', 20) : [],
-        }));
+        const chatHistory = nextZone === 'town' ? await getRecentChatMessages('town', 20) : [];
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'zone:snapshot',
+            zone: nextZone,
+            players: peers,
+            chatHistory,
+          }));
+        }
 
         broadcastToZone(nextZone, { type: 'player:joined', player: publicPlayerState(player) }, player.id);
         return;
@@ -478,11 +455,15 @@ async function startServer(): Promise<void> {
         if (!rawText || rawText.length > 160) return;
         player.lastChatAt = now;
 
-        const saved = recordChatMessage(player.id, player.username, player.zone, rawText);
-        broadcastToZone(player.zone, {
-          type: 'chat:message',
-          message: saved,
-        });
+        try {
+          const saved = await recordChatMessage(player.dbId, player.id, player.username, player.zone, rawText);
+          broadcastToZone(player.zone, {
+            type: 'chat:message',
+            message: saved,
+          });
+        } catch (error) {
+          console.error('Failed to persist chat message:', error);
+        }
       }
     });
 

@@ -1,3 +1,4 @@
+import { authFetch, getFreshIdToken, logOut } from '../lib/firebase';
 import type {
   CharacterAttributes,
   ConsumableItem,
@@ -15,7 +16,9 @@ import type {
 export interface OnlineUser {
   id: string;
   username: string;
+  email?: string;
   role: MemberRole;
+  setupCompleted?: boolean;
   createdAt: number;
   lastLoginAt: number;
 }
@@ -52,10 +55,10 @@ export interface OnlineCharacterData {
   burningSlayHits: number;
 }
 
-export interface AuthResponse {
-  token: string;
+export interface ProfileResponse {
   user: OnlineUser;
   character: OnlineCharacterData;
+  needsSetup: boolean;
 }
 
 export interface RemoteActionEvent {
@@ -81,11 +84,10 @@ export interface MultiplayerCallbacks {
 }
 
 /**
- * In-memory authenticated session client for Nexuz2027 Online.
- * Tokens are intentionally kept in JS memory only (never localStorage/sessionStorage).
+ * Firebase Auth + Cloud SQL PostgreSQL multiplayer client for Nexuz2027 Online.
+ * Short-lived Firebase ID tokens are fetched on demand (never stored in localStorage).
  */
 export class MultiplayerClient {
-  private token: string | null = null;
   private user: OnlineUser | null = null;
   private ws: WebSocket | null = null;
   private callbacks: MultiplayerCallbacks = {};
@@ -94,10 +96,6 @@ export class MultiplayerClient {
   private currentZone = 'town';
   private lastMoveSentAt = 0;
   private lastMoveHash = '';
-
-  public getToken(): string | null {
-    return this.token;
-  }
 
   public getUser(): OnlineUser | null {
     return this.user;
@@ -111,61 +109,47 @@ export class MultiplayerClient {
     this.callbacks = cb;
   }
 
-  public async register(username: string, password: string, role: MemberRole): Promise<AuthResponse> {
-    const res = await fetch('/api/auth/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, role }),
-    });
+  public async fetchProfile(): Promise<ProfileResponse> {
+    const res = await authFetch('/api/character');
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(typeof data?.error === 'string' ? data.error : 'Registrierung fehlgeschlagen.');
+      throw new Error(typeof data?.error === 'string' ? data.error : 'Profil konnte nicht geladen werden.');
     }
-    this.token = data.token;
     this.user = data.user;
-    return data as AuthResponse;
+    return data as ProfileResponse;
   }
 
-  public async login(username: string, password: string): Promise<AuthResponse> {
-    const res = await fetch('/api/auth/login', {
+  public async setupProfile(username: string, role: MemberRole): Promise<ProfileResponse> {
+    const res = await authFetch('/api/character/setup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, role }),
     });
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(typeof data?.error === 'string' ? data.error : 'Anmeldung fehlgeschlagen.');
+      throw new Error(typeof data?.error === 'string' ? data.error : 'Held konnte nicht erstellt werden.');
     }
-    this.token = data.token;
     this.user = data.user;
-    return data as AuthResponse;
+    return data as ProfileResponse;
   }
 
   public async saveCharacter(character: OnlineCharacterData): Promise<void> {
-    if (!this.token) return;
     try {
-      await fetch('/api/character', {
+      await authFetch('/api/character', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.token}`,
-        },
         body: JSON.stringify({ character }),
       });
     } catch {
-      // Transient network hiccup — next milestone sync will persist again
+      // Transient hiccup — next milestone sync will persist again
     }
   }
 
   public connect(): void {
-    if (!this.token) return;
     this.intentionalClose = false;
     this.clearReconnect();
     this.openSocket();
   }
 
   private openSocket(): void {
-    if (!this.token) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -176,9 +160,11 @@ export class MultiplayerClient {
     this.ws = ws;
 
     ws.addEventListener('open', () => {
-      if (this.token) {
-        ws.send(JSON.stringify({ type: 'auth', token: this.token }));
-      }
+      void getFreshIdToken().then((token) => {
+        if (token && this.ws === ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'auth', token }));
+        }
+      });
     });
 
     ws.addEventListener('message', (evt) => {
@@ -232,7 +218,7 @@ export class MultiplayerClient {
     ws.addEventListener('close', () => {
       if (this.ws === ws) this.ws = null;
       this.callbacks.onDisconnected?.();
-      if (!this.intentionalClose && this.token) {
+      if (!this.intentionalClose && this.user) {
         this.reconnectTimer = window.setTimeout(() => this.openSocket(), 2500);
       }
     });
@@ -255,7 +241,7 @@ export class MultiplayerClient {
     const ry = Math.round(y);
     const hash = `${rx}:${ry}:${facing}:${isMoving ? 1 : 0}:${level}`;
     if (hash === this.lastMoveHash) return;
-    if (now - this.lastMoveSentAt < 66 && isMoving) return; // ~15 Hz cap
+    if (now - this.lastMoveSentAt < 66 && isMoving) return;
 
     this.lastMoveSentAt = now;
     this.lastMoveHash = hash;
@@ -273,8 +259,7 @@ export class MultiplayerClient {
     this.ws.send(JSON.stringify({ type: 'chat:send', text: clean.slice(0, 160) }));
   }
 
-  public async logout(): Promise<void> {
-    const tok = this.token;
+  public disconnectSocket(): void {
     this.intentionalClose = true;
     this.clearReconnect();
     if (this.ws) {
@@ -285,17 +270,15 @@ export class MultiplayerClient {
       }
       this.ws = null;
     }
-    this.token = null;
+  }
+
+  public async logout(): Promise<void> {
+    this.disconnectSocket();
     this.user = null;
-    if (tok) {
-      try {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${tok}` },
-        });
-      } catch {
-        // ignore
-      }
+    try {
+      await logOut();
+    } catch {
+      // ignore
     }
   }
 
