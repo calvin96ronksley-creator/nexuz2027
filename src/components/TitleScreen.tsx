@@ -1,8 +1,11 @@
+import { Globe, User } from 'lucide-react';
 import type { RunStats } from '../game/types';
 
 interface TitleScreenProps {
-  onStart: () => void;
-  onContinue: () => void;
+  onStartOffline: () => void;
+  onContinueOffline: () => void;
+  onOpenOnline: () => void;
+  onlineCount: number;
   hasSavedRun: boolean;
   savedFloor: number;
   runStats: RunStats;
@@ -11,8 +14,10 @@ interface TitleScreenProps {
 }
 
 export function TitleScreen({
-  onStart,
-  onContinue,
+  onStartOffline,
+  onContinueOffline,
+  onOpenOnline,
+  onlineCount,
   hasSavedRun,
   savedFloor,
   runStats,
@@ -33,7 +38,7 @@ export function TitleScreen({
 
       <div className="relative z-10 flex w-full max-w-2xl flex-col items-center px-6 text-center">
         <p className="mb-3 text-xs font-medium tracking-wider text-amber-300/90">
-          Retro Action-RPG · Dungeons · Loot · Bosse
+          Retro Action-RPG · Offline & Online · Bastion von Nexuz
         </p>
 
         <h1
@@ -44,28 +49,46 @@ export function TitleScreen({
         </h1>
 
         <p className="mt-5 max-w-lg text-sm sm:text-base leading-relaxed text-slate-200">
-          Steige in vergessene Katakomben hinab, zerschlage Monsterhorden, birg legendäre Schätze und stelle dich mächtigen Dungeon-Bossen.
+          Spiele allein offline in den Katakomben oder betrete die Online-Welt und starte gemeinsam mit anderen Helden in der sicheren Stadt.
         </p>
 
+        {/* Mode selection */}
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
-            onClick={onStart}
-            className="cursor-pointer whitespace-nowrap shrink-0 rounded-md border border-amber-300/60 bg-amber-500 px-7 py-3 text-sm font-bold text-[#140e06] shadow-[0_4px_0_#92400e] transition-transform hover:-translate-y-0.5 hover:bg-amber-400 active:translate-y-0.5"
+            onClick={onStartOffline}
+            className="cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 rounded-md border border-amber-300/60 bg-amber-500 px-6 py-3 text-sm font-bold text-[#140e06] shadow-[0_4px_0_#92400e] transition-transform hover:-translate-y-0.5 hover:bg-amber-400 active:translate-y-0.5"
           >
-            {hasSavedRun ? 'Neues Spiel' : 'Spiel starten'}
+            <User className="h-4 w-4" />
+            <span>{hasSavedRun ? 'Offline (Neu)' : 'Offline spielen'}</span>
           </button>
 
-          {hasSavedRun && (
+          <button
+            type="button"
+            onClick={onOpenOnline}
+            className="cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 rounded-md border border-sky-300/60 bg-sky-500 px-6 py-3 text-sm font-bold text-[#07121e] shadow-[0_4px_0_#0369a1] transition-transform hover:-translate-y-0.5 hover:bg-sky-400 active:translate-y-0.5"
+          >
+            <Globe className="h-4 w-4" />
+            <span>Online spielen</span>
+            {onlineCount > 0 && (
+              <span className="ml-1 rounded bg-[#07121e]/25 px-1.5 py-0.5 text-[11px] font-mono tabular-nums">
+                {onlineCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {hasSavedRun && (
+          <div className="mt-3">
             <button
               type="button"
-              onClick={onContinue}
-              className="cursor-pointer whitespace-nowrap shrink-0 rounded-md border border-slate-400/50 bg-[#182032]/90 px-6 py-3 text-sm font-semibold text-slate-100 transition-colors hover:border-amber-400/60 hover:bg-[#222c44]"
+              onClick={onContinueOffline}
+              className="cursor-pointer whitespace-nowrap shrink-0 rounded-md border border-slate-400/50 bg-[#182032]/90 px-5 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-amber-400/60 hover:bg-[#222c44]"
             >
-              Fortsetzen (Ebene {savedFloor})
+              Offline fortsetzen (Ebene {savedFloor})
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {(runStats.bestFloor > 1 || runStats.totalBossesEver > 0 || gamepadConnected) && (
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-300 font-mono tabular-nums">

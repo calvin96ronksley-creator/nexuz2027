@@ -1,8 +1,12 @@
-import { Backpack, BookOpen, Flame, FlaskConical, Orbit, Pause, RotateCw, Volume2, VolumeX, Wind } from 'lucide-react';
-import type { HudSnapshot } from '../game/types';
+import { useState, type FormEvent } from 'react';
+import { Backpack, BookOpen, Flame, FlaskConical, Home, MessageSquare, Orbit, Pause, RotateCw, Send, Volume2, VolumeX, Wind } from 'lucide-react';
+import type { HudSnapshot, OnlineChatMessage } from '../game/types';
 
 interface HudProps {
   hud: HudSnapshot;
+  chatMessages: OnlineChatMessage[];
+  onSendChat: (text: string) => void;
+  onReturnToTown: () => void;
   onToggleInventory: () => void;
   onOpenBooks: () => void;
   onTogglePause: () => void;
@@ -19,6 +23,9 @@ interface HudProps {
 
 export function Hud({
   hud,
+  chatMessages,
+  onSendChat,
+  onReturnToTown,
   onToggleInventory,
   onOpenBooks,
   onTogglePause,
@@ -32,10 +39,20 @@ export function Hud({
   onAttack,
   onTouchMove,
 }: HudProps) {
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const stamPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
   const bookNoticeCount = hud.attributePoints + hud.skillPoints + hud.claimableQuestsCount;
+
+  const submitChat = (e: FormEvent) => {
+    e.preventDefault();
+    const clean = chatInput.trim();
+    if (!clean) return;
+    onSendChat(clean);
+    setChatInput('');
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
@@ -72,19 +89,48 @@ export function Hud({
           </div>
         </div>
 
-        {/* Center: Dungeon location & counts (clean unboxed metadata) */}
+        {/* Center: Location & counts (clean unboxed metadata) */}
         <div className="hidden md:flex items-center gap-2 text-xs text-slate-300 whitespace-nowrap">
-          <span className="font-semibold text-amber-200">Ebene {hud.floorNumber}</span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
-          <span>{hud.biomeName}</span>
+          {hud.isSafeZone ? (
+            <>
+              <span className="font-semibold text-sky-300">{hud.biomeName}</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span className="text-emerald-300">Sichere Zone</span>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-amber-200">Ebene {hud.floorNumber}</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span>{hud.biomeName}</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span className="font-mono tabular-nums text-slate-300">Gegner: {hud.enemiesRemainingInFloor}</span>
+            </>
+          )}
           <span aria-hidden="true" className="text-slate-600">·</span>
           <span className="font-mono tabular-nums text-amber-400">{hud.gold} Gold</span>
-          <span aria-hidden="true" className="text-slate-600">·</span>
-          <span className="font-mono tabular-nums text-slate-300">Gegner: {hud.enemiesRemainingInFloor}</span>
+          {hud.gameMode === 'online' && (
+            <>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span className="font-mono tabular-nums text-sky-300">
+                {hud.onlineCount} online
+              </span>
+            </>
+          )}
         </div>
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {hud.gameMode === 'online' && !hud.isSafeZone && (
+            <button
+              type="button"
+              onClick={onReturnToTown}
+              title="Zur Bastion von Nexuz zurückkehren"
+              className="cursor-pointer flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-950/70 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:border-sky-300 hover:bg-sky-900/70 whitespace-nowrap shrink-0"
+            >
+              <Home className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Stadt</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onUsePotion}
@@ -143,8 +189,8 @@ export function Hud({
         </div>
       </div>
 
-      {/* Middle Area: Toasts on top-left */}
-      <div className="flex flex-1 flex-col justify-start px-4 pt-3">
+      {/* Middle Area: Toasts on top-left & optional Online Chat on bottom-left */}
+      <div className="flex flex-1 flex-col justify-between px-4 py-3">
         <div className="flex flex-col gap-1.5 max-w-xs">
           {hud.toasts.map((t) => (
             <div
@@ -158,6 +204,69 @@ export function Hud({
             </div>
           ))}
         </div>
+
+        {hud.gameMode === 'online' && (
+          <div className="pointer-events-auto hidden sm:flex flex-col items-start max-w-xs">
+            {chatOpen ? (
+              <div className="w-72 rounded-md border border-sky-500/40 bg-[#0b101d]/92 shadow-xl backdrop-blur-sm">
+                <div className="flex items-center justify-between border-b border-slate-800 px-2.5 py-1.5 text-[11px]">
+                  <span className="font-semibold text-sky-300">
+                    {hud.isSafeZone ? 'Stadt-Chat' : `Ebene-${hud.floorNumber}-Chat`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChatOpen(false)}
+                    className="cursor-pointer text-slate-400 hover:text-slate-200"
+                  >
+                    Schließen
+                  </button>
+                </div>
+                <div className="flex max-h-32 flex-col gap-1 overflow-y-auto px-2.5 py-2 text-[11px]">
+                  {chatMessages.length === 0 ? (
+                    <span className="text-slate-500 italic">Noch keine Nachrichten.</span>
+                  ) : (
+                    chatMessages.slice(-15).map((m) => (
+                      <div key={m.id} className="leading-snug text-slate-200 break-words">
+                        <span className="font-semibold text-sky-300">{m.username}:</span> {m.text}
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form onSubmit={submitChat} className="flex items-center gap-1 border-t border-slate-800 p-1.5">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Nachricht schreiben..."
+                    maxLength={160}
+                    className="min-w-0 flex-1 rounded bg-slate-900 px-2 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-400"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Senden"
+                    className="cursor-pointer rounded bg-sky-500 p-1.5 text-[#07121e] hover:bg-sky-400"
+                  >
+                    <Send className="h-3 w-3" />
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setChatOpen(true)}
+                className="cursor-pointer flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-[#0d111a]/88 px-2.5 py-1.5 text-xs text-sky-200 hover:border-sky-400"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>Chat</span>
+                {chatMessages.length > 0 && (
+                  <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    {chatMessages.length}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom Area: Interact prompt, Boss Bar, Skill Quickbar, Mobile Controls */}

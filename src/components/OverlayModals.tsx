@@ -1,11 +1,17 @@
 import type { HudSnapshot } from '../game/types';
 
 export function PauseModal({
+  isOnline,
+  isSafeZone,
   onResume,
+  onReturnToTown,
   onRestart,
   onTitle,
 }: {
+  isOnline: boolean;
+  isSafeZone: boolean;
   onResume: () => void;
+  onReturnToTown: () => void;
   onRestart: () => void;
   onTitle: () => void;
 }) {
@@ -19,7 +25,7 @@ export function PauseModal({
           Pause
         </h2>
         <p className="mt-2 text-xs text-slate-400">
-          Die Zeit in den Gewölben steht still.
+          {isOnline ? 'Dein Online-Held ist automatisch gespeichert.' : 'Die Zeit in den Gewölben steht still.'}
         </p>
         <div className="mt-6 flex flex-col gap-2.5">
           <button
@@ -29,19 +35,31 @@ export function PauseModal({
           >
             Weiterspielen
           </button>
-          <button
-            type="button"
-            onClick={onRestart}
-            className="cursor-pointer rounded-md border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-slate-700"
-          >
-            Neu starten
-          </button>
+          {isOnline ? (
+            !isSafeZone && (
+              <button
+                type="button"
+                onClick={onReturnToTown}
+                className="cursor-pointer rounded-md border border-sky-500/60 bg-sky-950/70 px-4 py-2.5 text-sm font-medium text-sky-200 hover:bg-sky-900/70"
+              >
+                Zur Bastion von Nexuz
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={onRestart}
+              className="cursor-pointer rounded-md border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-slate-700"
+            >
+              Neu starten
+            </button>
+          )}
           <button
             type="button"
             onClick={onTitle}
             className="cursor-pointer rounded-md border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
           >
-            Zum Hauptmenü
+            {isOnline ? 'Abmelden & Hauptmenü' : 'Zum Hauptmenü'}
           </button>
         </div>
       </div>
@@ -63,7 +81,9 @@ export function ShrineModal({
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md rounded-lg border border-sky-500/50 bg-[#0f1420] p-6 shadow-2xl">
-        <h2 className="text-lg font-bold text-sky-300">Alter Heilschrein</h2>
+        <h2 className="text-lg font-bold text-sky-300">
+          {hud.isSafeZone ? 'Heilschrein der Bastion' : 'Alter Heilschrein'}
+        </h2>
         <p className="mt-1 text-xs text-slate-300">
           Das klare Quellwasser schimmert im Fackelschein. Dein Gold: <span className="font-mono font-bold text-amber-300 tabular-nums">{hud.gold} Gold</span>
         </p>
@@ -115,12 +135,15 @@ export function ShrineModal({
 export function GameOverModal({
   hud,
   onRestart,
+  onRespawnTown,
   onTitle,
 }: {
   hud: HudSnapshot;
   onRestart: () => void;
+  onRespawnTown: () => void;
   onTitle: () => void;
 }) {
+  const isOnline = hud.gameMode === 'online';
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
       <div className="w-full max-w-md rounded-lg border border-red-600/60 bg-[#10111a] p-6 text-center shadow-2xl">
@@ -131,7 +154,9 @@ export function GameOverModal({
           Gefallen
         </h2>
         <p className="mt-2 text-xs text-slate-300">
-          Dein Held wurde auf Ebene {hud.floorNumber} ({hud.biomeName}) bezwungen.
+          {isOnline
+            ? `Dein Held wurde auf Ebene ${hud.floorNumber} bezwungen. Dein Fortschritt bleibt sicher gespeichert.`
+            : `Dein Held wurde auf Ebene ${hud.floorNumber} (${hud.biomeName}) bezwungen.`}
         </p>
 
         <div className="mt-5 grid grid-cols-2 gap-3 border-y border-slate-800 py-4 text-left text-xs font-mono tabular-nums">
@@ -164,17 +189,17 @@ export function GameOverModal({
         <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
           <button
             type="button"
-            onClick={onRestart}
+            onClick={isOnline ? onRespawnTown : onRestart}
             className="flex-1 cursor-pointer rounded-md bg-amber-500 px-4 py-2.5 text-sm font-bold text-[#140e06] hover:bg-amber-400 whitespace-nowrap"
           >
-            Erneut spielen
+            {isOnline ? 'In Bastion erwachen' : 'Erneut spielen'}
           </button>
           <button
             type="button"
             onClick={onTitle}
             className="flex-1 cursor-pointer rounded-md border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-100 hover:bg-slate-700 whitespace-nowrap"
           >
-            Hauptmenü
+            {isOnline ? 'Abmelden' : 'Hauptmenü'}
           </button>
         </div>
       </div>

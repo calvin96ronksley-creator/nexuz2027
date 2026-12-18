@@ -18,6 +18,8 @@ import {
   createStarterSkills,
   SKILL_DEFS,
 } from './rpgData';
+import { generateTownFloor } from './town';
+import type { MultiplayerClient, OnlineCharacterData, RemoteActionEvent } from './multiplayer';
 import { BIOME_PALETTES, getSprites, type SpriteBank } from './sprites';
 import type {
   Afterimage,
@@ -32,18 +34,22 @@ import type {
   EquipmentItem,
   EquipmentSlot,
   FloatingText,
+  GameMode,
   GamePhase,
   GroundLoot,
   HazardZone,
   HudSnapshot,
   InteractPrompt,
+  MemberRole,
   MeteorStrikeEffect,
+  OnlineChatMessage,
   Particle,
   Player,
   Projectile,
   PropEntity,
   QuestProgress,
   Rarity,
+  RemotePlayerPublic,
   RuneGemItem,
   RunStats,
   SkillId,
@@ -58,6 +64,14 @@ import {
   RARITY_META,
   TILE_SIZE,
 } from './types';
+
+interface RemotePlayerRenderState extends RemotePlayerPublic {
+  displayX: number;
+  displayY: number;
+  animTime: number;
+  chatText?: string;
+  chatTimer: number;
+}
 
 const SAVE_KEY = 'nexuz2027_save_v1';
 const RECORDS_KEY = 'nexuz2027_records_v1';
@@ -216,6 +230,16 @@ export class NexuzEngine {
   private savedRunCache: SavedRunData | null = loadSavedRun();
   private quests: QuestProgress[] = createStarterQuests();
   private activeBookTab: BookTab = 'inventory';
+  private gameMode: GameMode = 'offline';
+  private onlineUsername: string | null = null;
+  private onlineRole: MemberRole | null = null;
+  private onlineCount = 0;
+  private mpClient: MultiplayerClient | null = null;
+  private remotePlayers = new Map<string, RemotePlayerRenderState>();
+  private onlineSaveTimer: number | null = null;
+  private onlineAutosaveAccum = 0;
+  private titleHotkeyBlocked = false;
+  private onChatCallback: ((msg: OnlineChatMessage | OnlineChatMessage[], reset?: boolean) => void) | null = null;
 
   private handleResizeBound: () => void;
   private handleKeyDownBound: (e: KeyboardEvent) => void;
@@ -549,9 +573,24 @@ export class NexuzEngine {
     this.loadFloor(1, false);
   }
 
+  public setTitleHotkeyBlocked(blocked: boolean): void {
+    this.titleHotkeyBlocked = blocked;
+  }
+
   public startNewGame(): void {
     sound.unlock();
     sound.uiClick();
+    this.gameMode = 'offline';
+    this.onlineUsername = null;
+    this.onlineRole = null;
+    this.onlineCount = 0;
+    this.mpClient = null;
+    this.remotePlayers.clear();
+    this.onChatCallback = null;
+    if (this.onlineSaveTimer !== null) {
+      window.clearTimeout(this.onlineSaveTimer);
+      this.onlineSaveTimer = null;
+    }
     persistRun(null);
     this.savedRunCache = null;
     this.player = this.createFreshPlayer();
@@ -573,6 +612,290 @@ export class NexuzEngine {
     this.phase = 'PLAYING';
     this.addToast('Ebene 1: Alte Gruft', 'WASD bewegen · Klick angreifen · C Bücher', undefined, '#fbbf24');
     this.emitHud();
+  }
+
+  public startOnlineGame(
+    character: OnlineCharacterData,
+    mp: MultiplayerClient,
+    onChatUpdate?: (msg: OnlineChatMessage | OnlineChatMessage[], reset?: boolean) => void,
+  ): void {
+    sound.unlock();
+    sound.portalEnter();
+    this.gameMode = 'online';
+    this.onlineUsername = character.heroName;
+    this.onlineRole = character.role;
+    this.mpClient = mp;
+    this.remotePlayers.clear();
+    this.onChatCallback = onChatUpdate ?? null;
+    this.onlineAutosaveAccum = 0;
+
+    this.player = this.createFreshPlayer();
+    this.player.heroName = character.heroName;
+    this.player.level = Math.max(1, character.level || 1);
+    this.player.xp = character.xp || 0;
+    this.player.xpToNext = Math.max(50, character.xpToNext || 100);
+    this.player.gold = character.gold ?? 75;
+    this.player.potions = character.potions ?? 3;
+    this.player.baseAttack = character.baseAttack || 14;
+    this.player.baseDefense = character.baseDefense ?? 4;
+    this.player.baseMaxHp = character.baseMaxHp || 120;
+    this.player.baseCrit = character.baseCrit ?? 10;
+
+    const eq = character.equipment;
+    if (eq && (eq.weapon || eq.armor || eq.ring || eq.amulet)) {
+      this.player.equipment = {
+        weapon: eq.weapon ?? null,
+        armor: eq.armor ?? null,
+        ring: eq.ring ?? null,
+        amulet: eq.amulet ?? null,
+      };
+      this.player.inventory = Array.isArray(character.inventory) ? character.inventory.slice(0, MAX_INVENTORY_SIZE) : [];
+      this.player.runeGemBag = Array.isArray(character.runeGemBag) ? character.runeGemBag.slice(0, MAX_RUNE_GEM_BAG_SIZE) : [];
+      this.player.socketedRunes = Array.isArray(character.socketedRunes) && character.socketedRunes.length === 4
+        ? [...character.socketedRunes]
+        : [null, null, null, null];
+      this.player.consumableBag = Array.isArray(character.consumableBag)
+        ? character.consumableBag.slice(0, MAX_CONSUMABLE_BAG_SIZE)
+        : createStarterConsumables();
+    } else {
+      // Brand new online character receives starter kit
+      this.player.equipment = {
+        weapon: createStarterWeapon(),
+        armor: createStarterArmor(),
+        ring: null,
+        amulet: null,
+      };
+      this.player.inventory = [];
+      this.player.runeGemBag = createStarterRunesGems();
+      this.player.socketedRunes = [null, null, null, null];
+      this.player.consumableBag = createStarterConsumables();
+    }
+
+    this.player.attributes = { ...createStarterAttributes(), ...(character.attributes || {}) };
+    this.player.attributePoints = character.attributePoints ?? 0;
+    this.player.skillPoints = character.skillPoints ?? 1;
+    this.player.skills = { ...createStarterSkills(), ...(character.skills || {}) };
+    this.player.burningSlayHits = character.burningSlayHits ?? 0;
+    this.quests = Array.isArray(character.quests) && character.quests.length > 0
+      ? character.quests
+      : createStarterQuests();
+
+    const st = computePlayerStats(this.player);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = st.maxHp;
+    this.player.maxStamina = st.maxStamina;
+    this.player.stamina = st.maxStamina;
+
+    this.runStats = {
+      floorReached: Math.max(1, character.floorNumber || 1),
+      monstersDefeated: character.monstersDefeated || 0,
+      bossesDefeated: character.bossesDefeated || 0,
+      goldCollected: character.goldCollected || 0,
+      lootFound: character.lootFound || 0,
+      chestsOpened: character.chestsOpened || 0,
+      bestFloor: this.records.bestFloor,
+      bestGold: this.records.bestGold,
+      totalBossesEver: this.records.totalBossesEver,
+    };
+
+    const upsertRemote = (rp: RemotePlayerPublic) => {
+      const existing = this.remotePlayers.get(rp.id);
+      if (existing) {
+        existing.x = rp.x;
+        existing.y = rp.y;
+        existing.facing = rp.facing;
+        existing.isMoving = rp.isMoving;
+        existing.level = rp.level;
+        existing.role = rp.role;
+        existing.username = rp.username;
+      } else {
+        this.remotePlayers.set(rp.id, {
+          ...rp,
+          displayX: rp.x,
+          displayY: rp.y,
+          animTime: 0,
+          chatTimer: 0,
+        });
+      }
+    };
+
+    mp.setCallbacks({
+      onWelcome: (data) => {
+        this.onlineCount = data.onlineCount;
+        this.remotePlayers.clear();
+        for (const p of data.players) upsertRemote(p);
+        this.onChatCallback?.(data.chatHistory, true);
+        this.emitHud();
+      },
+      onZoneSnapshot: (data) => {
+        this.remotePlayers.clear();
+        for (const p of data.players) upsertRemote(p);
+        if (data.chatHistory.length > 0) {
+          this.onChatCallback?.(data.chatHistory, true);
+        }
+        this.emitHud();
+      },
+      onPlayerJoined: (rp) => {
+        upsertRemote(rp);
+        this.addToast(`${rp.username} betritt die Zone`, `Stufe ${rp.level} · ${rp.role}`, undefined, '#38bdf8');
+        this.emitHud();
+      },
+      onPlayerUpdated: (rp) => {
+        upsertRemote(rp);
+      },
+      onPlayerLeft: (id) => {
+        this.remotePlayers.delete(id);
+        this.emitHud();
+      },
+      onPlayerAction: (evt: RemoteActionEvent) => {
+        this.renderRemoteAction(evt);
+      },
+      onOnlineCount: (count) => {
+        this.onlineCount = count;
+        this.emitHud();
+      },
+      onChatMessage: (msg) => {
+        const sender = this.remotePlayers.get(msg.userId);
+        if (sender) {
+          sender.chatText = msg.text;
+          sender.chatTimer = 4.8;
+        }
+        this.onChatCallback?.(msg, false);
+      },
+    });
+
+    this.toasts = [];
+    this.activeBookTab = 'inventory';
+    // Always spawn online players in the Town / Safe Zone!
+    this.loadFloor(0, false);
+    this.phase = 'PLAYING';
+    mp.connect();
+    this.scheduleOnlineSave(true);
+    this.addToast('Bastion von Nexuz', `Willkommen, ${character.heroName}! · Sichere Zone`, 'rare', '#38bdf8');
+    this.emitHud();
+  }
+
+  private renderRemoteAction(evt: RemoteActionEvent): void {
+    const rp = this.remotePlayers.get(evt.id);
+    const sx = rp ? rp.displayX : evt.x;
+    const sy = rp ? rp.displayY : evt.y;
+    if (evt.action === 'slash') {
+      this.slashes.push({
+        x: sx,
+        y: sy,
+        angle: evt.angle,
+        radius: 44,
+        arc: Math.PI * 0.85,
+        timer: 0.16,
+        duration: 0.16,
+        color: '#7dd3fc',
+        isSpin: false,
+        comboStep: 0,
+      });
+    } else if (evt.action === 'spin') {
+      this.slashes.push({
+        x: sx,
+        y: sy,
+        angle: 0,
+        radius: 56,
+        arc: Math.PI * 2,
+        timer: 0.28,
+        duration: 0.28,
+        color: '#38bdf8',
+        isSpin: true,
+        comboStep: 2,
+      });
+    } else if (evt.action === 'burningSlay') {
+      this.burningSlays.push({
+        x: sx,
+        y: sy,
+        angle: evt.angle,
+        timer: 0.52,
+        duration: 0.52,
+        hitDone: true,
+        trail: [],
+      });
+    } else if (evt.action === 'meteor') {
+      this.meteors.push({
+        targetX: evt.targetX,
+        targetY: evt.targetY,
+        startX: evt.targetX - 140,
+        startY: evt.targetY - 240,
+        radius: 68,
+        timer: 0.55,
+        fallDuration: 0.55,
+        craterDuration: 2.0,
+        impactDone: false,
+      });
+    } else if (evt.action === 'dash') {
+      this.burstParticles(sx, sy, '#7dd3fc', 6, 48);
+    }
+  }
+
+  public returnToTown(): void {
+    if (this.gameMode !== 'online') return;
+    sound.unlock();
+    sound.portalEnter();
+    this.player.hp = this.player.maxHp;
+    this.player.stamina = this.player.maxStamina;
+    this.loadFloor(0, false);
+    this.phase = 'PLAYING';
+    this.scheduleOnlineSave(true);
+    this.addToast('Bastion von Nexuz', 'Zurück in der sicheren Stadt', undefined, '#38bdf8');
+    this.emitHud();
+  }
+
+  private buildOnlineCharacterSnapshot(): OnlineCharacterData {
+    const zone = this.floor.isSafeZone ? 'town' : `floor_${this.floor.floorNumber}`;
+    return {
+      heroName: this.onlineUsername || this.player.heroName,
+      role: this.onlineRole || 'Krieger',
+      lastZone: zone,
+      floorNumber: this.floor.isSafeZone ? 0 : this.floor.floorNumber,
+      level: this.player.level,
+      xp: this.player.xp,
+      xpToNext: this.player.xpToNext,
+      gold: this.player.gold,
+      potions: this.player.potions,
+      baseAttack: this.player.baseAttack,
+      baseDefense: this.player.baseDefense,
+      baseMaxHp: this.player.baseMaxHp,
+      baseCrit: this.player.baseCrit,
+      equipment: { ...this.player.equipment },
+      inventory: [...this.player.inventory],
+      runeGemBag: [...this.player.runeGemBag],
+      socketedRunes: [...this.player.socketedRunes],
+      consumableBag: this.player.consumableBag.map((c) => ({ ...c })),
+      monstersDefeated: this.runStats.monstersDefeated,
+      bossesDefeated: this.runStats.bossesDefeated,
+      goldCollected: this.runStats.goldCollected,
+      lootFound: this.runStats.lootFound,
+      chestsOpened: this.runStats.chestsOpened,
+      attributes: { ...this.player.attributes },
+      attributePoints: this.player.attributePoints,
+      skillPoints: this.player.skillPoints,
+      skills: { ...this.player.skills },
+      quests: this.quests.map((q) => ({ ...q })),
+      burningSlayHits: this.player.burningSlayHits,
+    };
+  }
+
+  private scheduleOnlineSave(immediate = false): void {
+    if (this.gameMode !== 'online' || !this.mpClient) return;
+    if (this.onlineSaveTimer !== null) {
+      window.clearTimeout(this.onlineSaveTimer);
+      this.onlineSaveTimer = null;
+    }
+    if (immediate) {
+      void this.mpClient.saveCharacter(this.buildOnlineCharacterSnapshot());
+      return;
+    }
+    this.onlineSaveTimer = window.setTimeout(() => {
+      this.onlineSaveTimer = null;
+      if (this.gameMode === 'online' && this.mpClient) {
+        void this.mpClient.saveCharacter(this.buildOnlineCharacterSnapshot());
+      }
+    }, 1800);
   }
 
   public continueSavedRun(): void {
@@ -666,7 +989,7 @@ export class NexuzEngine {
   }
 
   private loadFloor(floorNumber: number, updateBest: boolean): void {
-    this.floor = generateDungeonFloor(floorNumber);
+    this.floor = floorNumber === 0 ? generateTownFloor() : generateDungeonFloor(floorNumber);
     this.projectiles = [];
     this.hazards = [];
     this.slashes = [];
@@ -693,14 +1016,21 @@ export class NexuzEngine {
     this.camX = this.player.x;
     this.camY = this.player.y;
 
-    this.runStats.floorReached = Math.max(this.runStats.floorReached, floorNumber);
-    this.syncQuestProgress();
-    if (updateBest) {
-      if (floorNumber > this.records.bestFloor) {
-        this.records.bestFloor = floorNumber;
-        saveRecords(this.records);
+    if (this.gameMode === 'online' && this.mpClient) {
+      const zone = floorNumber === 0 ? 'town' : `floor_${floorNumber}`;
+      this.mpClient.sendZone(zone, this.player.x, this.player.y);
+    }
+
+    if (floorNumber > 0) {
+      this.runStats.floorReached = Math.max(this.runStats.floorReached, floorNumber);
+      this.syncQuestProgress();
+      if (updateBest) {
+        if (floorNumber > this.records.bestFloor) {
+          this.records.bestFloor = floorNumber;
+          saveRecords(this.records);
+        }
+        this.runStats.bestFloor = this.records.bestFloor;
       }
-      this.runStats.bestFloor = this.records.bestFloor;
     }
   }
 
@@ -710,8 +1040,13 @@ export class NexuzEngine {
     const nextFloor = this.floor.floorNumber + 1;
     // Slight heal between floors
     this.player.hp = Math.min(this.player.maxHp, Math.round(this.player.hp + this.player.maxHp * 0.35));
-    this.saveCurrentProgress(nextFloor);
-    this.loadFloor(nextFloor, true);
+    if (this.gameMode === 'online') {
+      this.loadFloor(nextFloor, true);
+      this.scheduleOnlineSave(true);
+    } else {
+      this.saveCurrentProgress(nextFloor);
+      this.loadFloor(nextFloor, true);
+    }
     this.phase = 'PLAYING';
     this.addToast(`Ebene ${nextFloor}: ${this.floor.biomeName}`, 'Stärkere Monster & besserer Loot!', undefined, '#38bdf8');
     this.emitHud();
@@ -830,6 +1165,7 @@ export class NexuzEngine {
     if (hpDiff > 0) this.player.hp += hpDiff;
     sound.levelUp();
     this.addToast(`${def.name} → Stufe ${current + 1}`, def.bonusPerRank, 'rare', def.color);
+    this.scheduleOnlineSave();
     this.emitHud();
   }
 
@@ -987,6 +1323,7 @@ export class NexuzEngine {
     this.player.maxHp = st.maxHp;
     this.player.hp = Math.min(st.maxHp, Math.max(1, Math.round(st.maxHp * ratio)));
     sound.equip();
+    this.scheduleOnlineSave();
     this.emitHud();
   }
 
@@ -998,6 +1335,7 @@ export class NexuzEngine {
     this.addGold(item.value, false);
     sound.sell();
     this.addToast(`Verkauft: +${item.value} Gold`, item.name, undefined, '#fbbf24');
+    this.scheduleOnlineSave();
     this.emitHud();
   }
 
@@ -1264,6 +1602,17 @@ export class NexuzEngine {
 
   public returnToTitle(): void {
     sound.uiClick();
+    if (this.gameMode === 'online' && this.mpClient) {
+      void this.mpClient.saveCharacter(this.buildOnlineCharacterSnapshot()).finally(() => {
+        void this.mpClient?.logout();
+      });
+      this.mpClient = null;
+      this.remotePlayers.clear();
+      this.onlineUsername = null;
+      this.onlineRole = null;
+      this.onlineCount = 0;
+      this.gameMode = 'offline';
+    }
     this.phase = 'TITLE';
     this.emitHud();
   }
@@ -1301,7 +1650,7 @@ export class NexuzEngine {
     this.keys.add(code);
 
     if (this.phase === 'TITLE') {
-      if (code === 'Enter' || code === 'Space') this.startNewGame();
+      if (!this.titleHotkeyBlocked && (code === 'Enter' || code === 'Space')) this.startNewGame();
       return;
     }
 
@@ -1566,10 +1915,37 @@ export class NexuzEngine {
     this.camY += (p.y - this.camY) * lerp;
 
     // Room discovery & boss gate trigger
-    this.updateRoomsAndBossTrigger();
+    if (!this.floor.isSafeZone) {
+      this.updateRoomsAndBossTrigger();
+    }
+
+    // Multiplayer presence sync & remote player interpolation
+    if (this.gameMode === 'online' && this.mpClient) {
+      this.mpClient.sendMove(p.x, p.y, p.facing, p.isMoving, p.level);
+      this.onlineAutosaveAccum += dt;
+      if (this.onlineAutosaveAccum >= 15) {
+        this.onlineAutosaveAccum = 0;
+        this.scheduleOnlineSave(true);
+      }
+      const rLerp = 1 - Math.exp(-13 * dt);
+      for (const rp of this.remotePlayers.values()) {
+        const dx = rp.x - rp.displayX;
+        const dy = rp.y - rp.displayY;
+        rp.displayX += dx * rLerp;
+        rp.displayY += dy * rLerp;
+        if (rp.isMoving || Math.hypot(dx, dy) > 1.2) {
+          rp.animTime += dt * 9;
+        }
+        if (rp.chatTimer > 0) {
+          rp.chatTimer = Math.max(0, rp.chatTimer - dt);
+        }
+      }
+    }
 
     // Update entities
-    this.updateEnemies(dt);
+    if (!this.floor.isSafeZone) {
+      this.updateEnemies(dt);
+    }
     this.updateProjectiles(dt);
     this.updateHazards(dt);
     this.updateGroundLoot(dt);
@@ -1726,6 +2102,7 @@ export class NexuzEngine {
     });
 
     sound.slash(step);
+    this.mpClient?.sendAction('slash', angle);
     const dmgScale = (step === 2 ? 1.38 : 1.0) * (1 + (comboLvl - 1) * 0.14);
     this.checkMeleeHits(angle, reach, arc * 0.56, dmgScale, stats.weaponElement);
   }
@@ -1755,6 +2132,7 @@ export class NexuzEngine {
     });
 
     sound.spinAttack();
+    this.mpClient?.sendAction('spin', 0);
     this.addShake(0.14, 4);
 
     // Clear enemy projectiles caught in spin!
@@ -1815,6 +2193,7 @@ export class NexuzEngine {
       trail: [],
     });
 
+    this.mpClient?.sendAction('burningSlay', angle);
     this.spawnFloatingText(p.x, p.y - 34, 'BURNING SLAY', '#fb923c', 0.92);
   }
 
@@ -1898,6 +2277,7 @@ export class NexuzEngine {
     const fy = dist > maxRange ? p.y + (dy / dist) * maxRange : targetY;
 
     sound.meteorWhoosh();
+    this.mpClient?.sendAction('meteor', p.aimAngle, fx, fy);
     this.rumble(0.22, 0.14, 140);
     this.spawnFloatingText(p.x, p.y - 32, 'METEOR!', '#ef4444', 1.05);
 
@@ -2104,6 +2484,7 @@ export class NexuzEngine {
     p.dashVx = Math.cos(angle) * 430;
     p.dashVy = Math.sin(angle) * 430;
     sound.dash();
+    this.mpClient?.sendAction('dash', angle);
     this.burstParticles(p.x, p.y, '#cbd5e1', 7, 55);
   }
 
@@ -2411,9 +2792,13 @@ export class NexuzEngine {
     this.burstParticles(p.x, p.y, '#ef4444', 9, 65);
 
     if (p.hp <= 0) {
+      if (this.gameMode === 'online') {
+        this.scheduleOnlineSave(true);
+      } else {
+        persistRun(null);
+        this.savedRunCache = null;
+      }
       this.phase = 'GAME_OVER';
-      persistRun(null);
-      this.savedRunCache = null;
       this.emitHud();
     }
   }
@@ -3021,7 +3406,9 @@ export class NexuzEngine {
     );
     if (portal) {
       return {
-        label: `${keyTag} Portal betreten → Ebene ${this.floor.floorNumber + 1}`,
+        label: this.floor.isSafeZone
+          ? `${keyTag} Dungeon betreten → Ebene 1`
+          : `${keyTag} Portal betreten → Ebene ${this.floor.floorNumber + 1}`,
         color: '#38bdf8',
         kind: 'portal',
       };
@@ -3298,6 +3685,12 @@ export class NexuzEngine {
       quests: this.quests.map((q) => ({ ...q })),
       claimableQuestsCount: this.quests.filter((q) => !q.claimed && q.progress >= q.target).length,
       activeBookTab: this.activeBookTab,
+      gameMode: this.gameMode,
+      isSafeZone: Boolean(this.floor.isSafeZone),
+      onlineCount: this.onlineCount,
+      onlinePlayersInZone: this.gameMode === 'online' ? this.remotePlayers.size + 1 : 0,
+      onlineUsername: this.onlineUsername,
+      onlineRole: this.onlineRole,
     });
   }
 
@@ -3743,6 +4136,76 @@ export class NexuzEngine {
       },
     });
 
+    // Remote Online Players in the same zone
+    if (this.gameMode === 'online') {
+      const roleColors: Record<MemberRole, string> = {
+        Krieger: '#f59e0b',
+        Magier: '#38bdf8',
+        Waldläufer: '#4ade80',
+        Kleriker: '#c084fc',
+      };
+      for (const rp of this.remotePlayers.values()) {
+        drawList.push({
+          y: rp.displayY,
+          draw: () => {
+            const frame = rp.isMoving ? Math.floor(rp.animTime) % 2 : 0;
+            const sp = this.sprites.hero[rp.facing][frame];
+            const bob = rp.isMoving ? Math.abs(Math.sin(rp.animTime * 2)) * 1.4 : 0;
+            const accent = roleColors[rp.role] || '#38bdf8';
+
+            // Ground shadow & subtle multiplayer presence ring
+            ctx.fillStyle = 'rgba(0,0,0,0.38)';
+            ctx.beginPath();
+            ctx.ellipse(rp.displayX, rp.displayY + 8, 10, 4.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1.25;
+            ctx.globalAlpha = 0.72;
+            ctx.beginPath();
+            ctx.ellipse(rp.displayX, rp.displayY + 8, 13, 6, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+
+            ctx.save();
+            if (rp.role === 'Magier') ctx.filter = 'hue-rotate(175deg) saturate(1.15)';
+            else if (rp.role === 'Waldläufer') ctx.filter = 'hue-rotate(85deg) saturate(1.1)';
+            else if (rp.role === 'Kleriker') ctx.filter = 'hue-rotate(250deg) saturate(1.1)';
+            ctx.drawImage(sp, Math.round(rp.displayX - 16), Math.round(rp.displayY - 22 - bob), 32, 30);
+            ctx.restore();
+
+            // Crisp player nameplate
+            const tag = `${rp.username} · Lv.${rp.level}`;
+            ctx.font = 'bold 7px "Outfit", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(9,12,18,0.85)';
+            ctx.fillText(tag, rp.displayX + 0.8, rp.displayY - 26);
+            ctx.fillStyle = accent;
+            ctx.fillText(tag, rp.displayX, rp.displayY - 27);
+
+            // Brief town chat bubble
+            if (rp.chatText && rp.chatTimer > 0) {
+              const bubbleAlpha = Math.min(1, rp.chatTimer / 0.8);
+              ctx.globalAlpha = bubbleAlpha;
+              ctx.font = '6.5px "Outfit", sans-serif';
+              const shown = rp.chatText.length > 34 ? `${rp.chatText.slice(0, 34)}…` : rp.chatText;
+              const tw = ctx.measureText(shown).width + 8;
+              const bx = rp.displayX - tw / 2;
+              const by = rp.displayY - 46;
+              ctx.fillStyle = 'rgba(11,15,25,0.92)';
+              ctx.fillRect(bx, by, tw, 12);
+              ctx.strokeStyle = accent;
+              ctx.lineWidth = 0.8;
+              ctx.strokeRect(bx, by, tw, 12);
+              ctx.fillStyle = '#f8fafc';
+              ctx.fillText(shown, rp.displayX, by + 8.5);
+              ctx.globalAlpha = 1;
+            }
+          },
+        });
+      }
+    }
+
     drawList.sort((a, b) => a.y - b.y);
     for (const item of drawList) item.draw();
 
@@ -3994,6 +4457,14 @@ export class NexuzEngine {
       } else if (r.kind === 'shrine') {
         ctx.fillStyle = '#7dd3fc';
         ctx.fillRect(rcx - 1.5, rcy - 1.5, 3, 3);
+      }
+    }
+
+    // Remote online players on minimap
+    if (this.gameMode === 'online') {
+      ctx.fillStyle = '#38bdf8';
+      for (const rp of this.remotePlayers.values()) {
+        ctx.fillRect(ox + (rp.displayX / TILE_SIZE) * sx - 1.5, oy + (rp.displayY / TILE_SIZE) * sy - 1.5, 3, 3);
       }
     }
 

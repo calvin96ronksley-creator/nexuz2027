@@ -428,6 +428,30 @@ export interface DungeonFloor {
   bossRoomId: number;
   bossDefeated: boolean;
   portalOpen: boolean;
+  isSafeZone?: boolean;
+}
+
+export type GameMode = 'offline' | 'online';
+
+export interface RemotePlayerPublic {
+  id: string;
+  username: string;
+  role: MemberRole;
+  level: number;
+  zone: string;
+  x: number;
+  y: number;
+  facing: Direction;
+  isMoving: boolean;
+}
+
+export interface OnlineChatMessage {
+  id: number;
+  userId: string;
+  username: string;
+  zone: string;
+  text: string;
+  createdAt: number;
 }
 
 export interface InteractPrompt {
@@ -510,6 +534,12 @@ export interface HudSnapshot {
   quests: QuestProgress[];
   claimableQuestsCount: number;
   activeBookTab: BookTab;
+  gameMode: GameMode;
+  isSafeZone: boolean;
+  onlineCount: number;
+  onlinePlayersInZone: number;
+  onlineUsername: string | null;
+  onlineRole: MemberRole | null;
 }
 
 export const MAX_PARTY_SIZE = 4;
