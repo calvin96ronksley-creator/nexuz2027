@@ -1,11 +1,14 @@
 import type { DungeonFloor, DungeonRoom, PropEntity, TileKind } from './types';
 import { TILE_SIZE } from './types';
+import { getWorldNode, type WorldNode } from './world';
 
 /**
- * Handcrafted Safe-Zone Hub: "Bastion von Nexuz"
- * Where all online players spawn, meet, heal, trade, chat, and enter the dungeons.
+ * Generates any of the 6 Sanctuary Cities (starting city: "Bastion von Nexuz").
+ * Every city provides a Merchant (Händler), Blacksmith (Schmied), Persistent Stash Chest (Truhe),
+ * Healing Shrine (Heilschrein), Waypoint Teleporter (Teleporter), and portals to connected dungeons.
  */
-export function generateTownFloor(): DungeonFloor {
+export function generateCityFloor(node?: WorldNode): DungeonFloor {
+  const city = node ?? getWorldNode('city_bastion');
   const width = 28;
   const height = 22;
   const tiles: TileKind[][] = Array.from({ length: height }, () =>
@@ -15,7 +18,6 @@ export function generateTownFloor(): DungeonFloor {
     Array.from({ length: width }, () => 0),
   );
 
-  // Main cobblestone plaza (generous open square)
   for (let y = 3; y <= height - 3; y++) {
     for (let x = 2; x <= width - 3; x++) {
       const isRoad = Math.abs(x - 14) <= 1 || Math.abs(y - 11) <= 1;
@@ -24,7 +26,6 @@ export function generateTownFloor(): DungeonFloor {
     }
   }
 
-  // Outer stone bastion walls (2-tile depth top, 1-tile sides/bottom)
   for (let x = 1; x <= width - 2; x++) {
     tiles[1][x] = 'wall_top';
     tiles[2][x] = 'wall';
@@ -35,18 +36,18 @@ export function generateTownFloor(): DungeonFloor {
     tiles[y][width - 2] = 'wall_top';
   }
 
-  // Decorative corner pools (serene sanctuary water)
+  // Decorative corner pools tuned to city biome
+  const poolTile: TileKind = city.biome === 'lava' ? 'lava' : 'water';
   const addPool = (sx: number, sy: number) => {
     for (let dy = 0; dy < 2; dy++) {
       for (let dx = 0; dx < 2; dx++) {
-        tiles[sy + dy][sx + dx] = 'water';
+        tiles[sy + dy][sx + dx] = poolTile;
       }
     }
   };
   addPool(4, 5);
   addPool(width - 6, 5);
 
-  // Tactical sanctuary pillars framing the central square and northern dungeon gate
   const pillars: [number, number][] = [
     [9, 8],
     [18, 8],
@@ -63,7 +64,6 @@ export function generateTownFloor(): DungeonFloor {
     }
   }
 
-  // Central decorative stone ring
   tiles[10][13] = 'floor_alt';
   tiles[10][14] = 'floor_alt';
   tiles[11][13] = 'floor_alt';
@@ -91,9 +91,8 @@ export function generateTownFloor(): DungeonFloor {
 
   const props: PropEntity[] = [];
   let seq = 1;
-  const nid = (p: string) => `town_${p}_${seq++}`;
+  const nid = (p: string) => `${city.id}_${p}_${seq++}`;
 
-  // Warm torches lining the central square & northern dungeon gate
   const torchCoords: [number, number][] = [
     [11, 3], [16, 3],
     [6, 3], [21, 3],
@@ -113,7 +112,7 @@ export function generateTownFloor(): DungeonFloor {
     });
   }
 
-  // Town sanctuary healer / merchant shrine in the center plaza
+  // Central Healing Shrine
   const shrinePos = toWorld(14, 11);
   props.push({
     id: nid('shrine'),
@@ -121,22 +120,93 @@ export function generateTownFloor(): DungeonFloor {
     x: shrinePos.x,
     y: shrinePos.y,
     roomId: 0,
+    label: 'Heilschrein',
   });
 
-  // Active Dungeon Gate Portal at the north wall
-  const portalPos = toWorld(14, 4);
+  // Händler (Merchant NPC) — west side of the central plaza
+  const merchPos = toWorld(7, 11);
   props.push({
-    id: nid('portal'),
-    kind: 'portal',
-    x: portalPos.x,
-    y: portalPos.y,
+    id: nid('merchant'),
+    kind: 'merchant',
+    x: merchPos.x,
+    y: merchPos.y,
+    roomId: 0,
+    label: 'Händler',
+  });
+
+  // Schmied (Blacksmith NPC) — east side of the central plaza
+  const smithPos = toWorld(20, 11);
+  props.push({
+    id: nid('blacksmith'),
+    kind: 'blacksmith',
+    x: smithPos.x,
+    y: smithPos.y,
+    roomId: 0,
+    label: 'Schmied',
+  });
+
+  // Persönliche Truhe (Persistent 48-slot Stash Chest) — southwest of shrine
+  const stashPos = toWorld(11, 13);
+  props.push({
+    id: nid('stash'),
+    kind: 'stash',
+    x: stashPos.x,
+    y: stashPos.y,
+    roomId: 0,
+    label: 'Truhe',
+  });
+
+  // Teleporter-Wegpunkt — north of shrine
+  const wpPos = toWorld(14, 7);
+  props.push({
+    id: nid('waypoint'),
+    kind: 'waypoint',
+    x: wpPos.x,
+    y: wpPos.y,
     active: true,
     roomId: 0,
+    label: 'Teleporter',
   });
+
+  // Connected Exit Portals leading to adjacent dungeons/regions
+  const portalSlots: [number, number][] = [
+    [14, 4],
+    [24, 11],
+    [3, 11],
+    [14, 18],
+  ];
+  const connections = city.connections.slice(0, portalSlots.length);
+  if (connections.length === 0) {
+    const pPos = toWorld(14, 4);
+    props.push({
+      id: nid('portal'),
+      kind: 'portal',
+      x: pPos.x,
+      y: pPos.y,
+      active: true,
+      roomId: 0,
+    });
+  } else {
+    connections.forEach((targetId, idx) => {
+      const targetNode = getWorldNode(targetId);
+      const [px, py] = portalSlots[idx];
+      const pos = toWorld(px, py);
+      props.push({
+        id: nid(`exit_${targetId}`),
+        kind: 'exit_portal',
+        x: pos.x,
+        y: pos.y,
+        active: true,
+        roomId: 0,
+        targetZoneId: targetNode.id,
+        label: targetNode.name,
+      });
+    });
+  }
 
   // Decorative breakable market pots near the side walls
   const potCoords: [number, number][] = [
-    [3, 12], [3, 13], [24, 12], [24, 13],
+    [3, 14], [3, 15], [24, 14], [24, 15],
     [7, 17], [8, 17], [20, 17], [21, 17],
   ];
   for (const [px, py] of potCoords) {
@@ -150,13 +220,14 @@ export function generateTownFloor(): DungeonFloor {
     });
   }
 
-  // Spawn players south of the central sanctuary shrine facing north toward the portal
-  const spawn = toWorld(14, 15);
+  const spawn = toWorld(14, 14);
 
   return {
     floorNumber: 0,
-    biome: 'crypt',
-    biomeName: 'Bastion von Nexuz',
+    biome: city.biome,
+    biomeName: city.name,
+    zoneId: city.id,
+    themeLabel: city.themeLabel,
     width,
     height,
     tiles,
@@ -171,4 +242,8 @@ export function generateTownFloor(): DungeonFloor {
     portalOpen: true,
     isSafeZone: true,
   };
+}
+
+export function generateTownFloor(): DungeonFloor {
+  return generateCityFloor(getWorldNode('city_bastion'));
 }

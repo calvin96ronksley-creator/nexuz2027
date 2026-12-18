@@ -9,6 +9,7 @@ import type {
   TileKind,
 } from './types';
 import { TILE_SIZE } from './types';
+import { getWorldNode, type WorldNode } from './world';
 
 let entitySeq = 1;
 const nextId = (prefix: string) => `${prefix}_${entitySeq++}`;
@@ -129,6 +130,163 @@ export function createEnemy(
       goldReward = 210;
       isBoss = true;
       break;
+    // Lava enemies
+    case 'ember_golem':
+      name = 'Glimmender Golem';
+      hp = 108;
+      attack = 19;
+      defense = 5;
+      speed = 48;
+      radius = 14;
+      xpReward = 54;
+      goldReward = 26;
+      break;
+    case 'flayed':
+      name = 'Enthäuteter';
+      hp = 54;
+      attack = 14;
+      defense = 1;
+      speed = 92;
+      radius = 11;
+      xpReward = 34;
+      goldReward = 15;
+      break;
+    case 'lava_spider':
+      name = 'Lavaspinne';
+      hp = 42;
+      attack = 13;
+      defense = 1;
+      speed = 98;
+      radius = 11;
+      xpReward = 30;
+      goldReward = 14;
+      break;
+    case 'lava_slime':
+      name = 'Glutschleim';
+      hp = 46;
+      attack = 11;
+      defense = 1;
+      speed = 56;
+      radius = 11;
+      xpReward = 24;
+      goldReward = 11;
+      break;
+    // Frost enemies
+    case 'frost_warrior':
+      name = 'Frostkrieger';
+      hp = 64;
+      attack = 14;
+      defense = 3;
+      speed = 72;
+      radius = 11;
+      xpReward = 36;
+      goldReward = 18;
+      break;
+    case 'crystal_spider':
+      name = 'Kristallspinne';
+      hp = 48;
+      attack = 14;
+      defense = 2;
+      speed = 96;
+      radius = 11;
+      xpReward = 34;
+      goldReward = 16;
+      break;
+    case 'glacier_golem':
+      name = 'Gletschergolem';
+      hp = 122;
+      attack = 20;
+      defense = 6;
+      speed = 44;
+      radius = 14;
+      xpReward = 62;
+      goldReward = 30;
+      break;
+    // Swamp enemies
+    case 'swamp_witch':
+      name = 'Sumpfhexe';
+      hp = 50;
+      attack = 16;
+      defense = 1;
+      speed = 58;
+      radius = 11;
+      xpReward = 40;
+      goldReward = 20;
+      break;
+    case 'forest_spider':
+      name = 'Waldspinne';
+      hp = 44;
+      attack = 12;
+      defense = 1;
+      speed = 94;
+      radius = 11;
+      xpReward = 28;
+      goldReward = 13;
+      break;
+    case 'thorn_golem':
+      name = 'Dornengolem';
+      hp = 112;
+      attack = 18;
+      defense = 5;
+      speed = 46;
+      radius = 14;
+      xpReward = 56;
+      goldReward = 27;
+      break;
+    // Storm enemies
+    case 'storm_spirit':
+      name = 'Sturmgeist';
+      hp = 44;
+      attack = 16;
+      defense = 1;
+      speed = 112;
+      radius = 10;
+      xpReward = 42;
+      goldReward = 21;
+      break;
+    case 'ash_spider':
+      name = 'Aschenspinne';
+      hp = 52;
+      attack = 15;
+      defense = 2;
+      speed = 102;
+      radius = 11;
+      xpReward = 38;
+      goldReward = 19;
+      break;
+    case 'storm_golem':
+      name = 'Blitzgolem';
+      hp = 132;
+      attack = 22;
+      defense = 6;
+      speed = 50;
+      radius = 14;
+      xpReward = 68;
+      goldReward = 34;
+      break;
+    // New biome bosses
+    case 'boss_boreas':
+      name = 'Frostkönig Boreas';
+      hp = 520;
+      attack = 26;
+      defense = 6;
+      speed = 64;
+      radius = 23;
+      xpReward = 340;
+      goldReward = 195;
+      isBoss = true;
+      break;
+    case 'boss_aetherion':
+      name = 'Sturmfürst Aetherion';
+      hp = 620;
+      attack = 32;
+      defense = 7;
+      speed = 78;
+      radius = 24;
+      xpReward = 420;
+      goldReward = 260;
+      isBoss = true;
+      break;
   }
 
   return {
@@ -247,8 +405,11 @@ function addWallsAroundFloors(tiles: TileKind[][]): void {
   }
 }
 
-export function generateDungeonFloor(floorNumber: number): DungeonFloor {
-  const { biome, name: biomeName } = getBiomeForFloor(floorNumber);
+export function generateDungeonFloor(floorNumber: number, worldNode?: WorldNode): DungeonFloor {
+  const effectiveFloor = worldNode?.floorDifficulty ?? floorNumber;
+  const fallback = getBiomeForFloor(effectiveFloor);
+  const biome: BiomeId = worldNode ? worldNode.biome : fallback.biome;
+  const biomeName = worldNode ? worldNode.name : fallback.name;
   const width = 68;
   const height = 56;
   const tiles: TileKind[][] = Array.from({ length: height }, () =>
@@ -318,9 +479,9 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
   addPillar(bossRoom.x + 4, bossRoom.y + bossRoom.h - 5);
   addPillar(bossRoom.x + bossRoom.w - 5, bossRoom.y + bossRoom.h - 5);
 
-  // Biome floor features (decorative shallow liquid corners in north/south rooms)
-  if (biome === 'catacombs' || biome === 'citadel') {
-    const liq: TileKind = biome === 'citadel' ? 'lava' : 'water';
+  // Biome floor features (decorative shallow liquid corners in themed rooms)
+  if (biome === 'catacombs' || biome === 'citadel' || biome === 'lava' || biome === 'frost' || biome === 'swamp' || biome === 'storm') {
+    const liq: TileKind = biome === 'citadel' || biome === 'lava' ? 'lava' : 'water';
     tiles[northRoom.y + 1][northRoom.x + 1] = liq;
     tiles[northRoom.y + 1][northRoom.x + 2] = liq;
     tiles[southRoom.y + southRoom.h - 2][southRoom.x + southRoom.w - 2] = liq;
@@ -362,6 +523,30 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
       const p2 = toWorld(r.x + 2, r.y + r.h - 3);
       props.push({ id: nextId('pot'), kind: 'pot', x: p1.x, y: p1.y, roomId: r.id });
       props.push({ id: nextId('pot'), kind: 'pot', x: p2.x, y: p2.y, roomId: r.id });
+
+      // Connected exit portals back to adjacent cities / dungeons
+      if (worldNode && worldNode.connections.length > 0) {
+        const offsets: [number, number][] = [
+          [r.x + 2, r.cy - 2],
+          [r.x + 2, r.cy + 2],
+          [r.cx - 2, r.y + 2],
+        ];
+        worldNode.connections.slice(0, offsets.length).forEach((targetId, idx) => {
+          const target = getWorldNode(targetId);
+          const [px, py] = offsets[idx];
+          const wp = toWorld(px, py);
+          props.push({
+            id: nextId(`exit_${targetId}`),
+            kind: 'exit_portal',
+            x: wp.x,
+            y: wp.y,
+            active: true,
+            roomId: r.id,
+            targetZoneId: target.id,
+            label: target.name,
+          });
+        });
+      }
     }
 
     if (r.kind === 'combat') {
@@ -388,15 +573,24 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
         });
       }
 
-      // Spawn monster wave suited to biome & floor
-      const pool: EnemyKind[] =
-        biome === 'crypt'
-          ? ['slime', 'skeleton', 'bat']
-          : biome === 'catacombs'
-            ? ['slime', 'skeleton', 'mage', 'bat']
-            : ['skeleton', 'mage', 'golem', 'bat'];
+      // Spawn monster wave suited to biome / dungeon theme & floor
+      const defaultPool: EnemyKind[] =
+        biome === 'lava'
+          ? ['ember_golem', 'flayed', 'lava_spider', 'lava_slime']
+          : biome === 'frost'
+            ? ['frost_warrior', 'crystal_spider', 'glacier_golem']
+            : biome === 'swamp'
+              ? ['swamp_witch', 'forest_spider', 'thorn_golem']
+              : biome === 'storm'
+                ? ['storm_spirit', 'ash_spider', 'storm_golem']
+                : biome === 'crypt'
+                  ? ['slime', 'skeleton', 'bat']
+                  : biome === 'catacombs'
+                    ? ['slime', 'skeleton', 'mage', 'bat']
+                    : ['skeleton', 'mage', 'golem', 'bat'];
+      const pool: EnemyKind[] = worldNode?.enemyPool?.length ? worldNode.enemyPool : defaultPool;
 
-      const count = 3 + Math.min(4, Math.floor(floorNumber / 1) + (r.id === 1 ? 1 : 0));
+      const count = 3 + Math.min(4, Math.floor(effectiveFloor / 1) + (r.id === 1 ? 1 : 0));
       for (let i = 0; i < count; i++) {
         let ex = r.x + randInt(2, r.w - 3);
         let ey = r.y + randInt(2, r.h - 3);
@@ -406,7 +600,7 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
         }
         const wp = toWorld(ex, ey);
         const kind = pool[Math.floor(Math.random() * pool.length)];
-        enemies.push(createEnemy(kind, wp.x, wp.y, floorNumber, r.id));
+        enemies.push(createEnemy(kind, wp.x, wp.y, effectiveFloor, r.id));
       }
     }
 
@@ -420,11 +614,14 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
         opened: false,
         roomId: r.id,
       });
-      // Guarding enemies
+      // Guarding enemies matching the dungeon theme
       const g1 = toWorld(r.x + 2, r.y + 3);
       const g2 = toWorld(r.x + r.w - 3, r.y + 3);
-      enemies.push(createEnemy(biome === 'crypt' ? 'skeleton' : 'golem', g1.x, g1.y, floorNumber, r.id));
-      enemies.push(createEnemy('mage', g2.x, g2.y, floorNumber, r.id));
+      const guardPool = worldNode?.enemyPool;
+      const g1Kind: EnemyKind = guardPool?.[0] ?? (biome === 'crypt' ? 'skeleton' : 'golem');
+      const g2Kind: EnemyKind = guardPool?.[1] ?? 'mage';
+      enemies.push(createEnemy(g1Kind, g1.x, g1.y, effectiveFloor, r.id));
+      enemies.push(createEnemy(g2Kind, g2.x, g2.y, effectiveFloor, r.id));
       for (let i = 0; i < 3; i++) {
         const pp = toWorld(r.x + 2 + i * 2, r.y + r.h - 2);
         props.push({ id: nextId('pot'), kind: 'pot', x: pp.x, y: pp.y, roomId: r.id });
@@ -443,10 +640,23 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
     }
 
     if (r.kind === 'boss') {
-      const bossKind: EnemyKind =
-        biome === 'crypt' ? 'boss_vaelgor' : biome === 'catacombs' ? 'boss_thornak' : 'boss_ignis';
+      const defaultBoss: EnemyKind =
+        biome === 'lava'
+          ? 'boss_ignis'
+          : biome === 'frost'
+            ? 'boss_boreas'
+            : biome === 'swamp'
+              ? 'boss_thornak'
+              : biome === 'storm'
+                ? 'boss_aetherion'
+                : biome === 'crypt'
+                  ? 'boss_vaelgor'
+                  : biome === 'catacombs'
+                    ? 'boss_thornak'
+                    : 'boss_ignis';
+      const bossKind: EnemyKind = worldNode?.bossKind ?? defaultBoss;
       const bp = toWorld(r.cx + 2, r.cy);
-      enemies.push(createEnemy(bossKind, bp.x, bp.y, floorNumber, r.id));
+      enemies.push(createEnemy(bossKind, bp.x, bp.y, effectiveFloor, r.id));
 
       // Corner braziers
       const b1 = toWorld(r.x + 2, r.y + r.h - 2);
@@ -459,9 +669,11 @@ export function generateDungeonFloor(floorNumber: number): DungeonFloor {
   const spawn = toWorld(startRoom.cx, startRoom.cy);
 
   return {
-    floorNumber,
+    floorNumber: effectiveFloor,
     biome,
     biomeName,
+    zoneId: worldNode?.id,
+    themeLabel: worldNode?.themeLabel,
     width,
     height,
     tiles,

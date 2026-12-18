@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Backpack, BookOpen, Flame, FlaskConical, Home, MessageSquare, Orbit, Pause, RotateCw, Send, Volume2, VolumeX, Wind } from 'lucide-react';
+import { Backpack, BookOpen, Flame, FlaskConical, Home, Map, MessageSquare, Orbit, Pause, RotateCw, Send, Volume2, VolumeX, Wind } from 'lucide-react';
 import type { HudSnapshot, OnlineChatMessage } from '../game/types';
 
 interface HudProps {
@@ -7,6 +7,7 @@ interface HudProps {
   chatMessages: OnlineChatMessage[];
   onSendChat: (text: string) => void;
   onReturnToTown: () => void;
+  onOpenWorldMap: () => void;
   onToggleInventory: () => void;
   onOpenBooks: () => void;
   onTogglePause: () => void;
@@ -26,6 +27,7 @@ export function Hud({
   chatMessages,
   onSendChat,
   onReturnToTown,
+  onOpenWorldMap,
   onToggleInventory,
   onOpenBooks,
   onTogglePause,
@@ -139,6 +141,16 @@ export function Hud({
           >
             <FlaskConical className="h-3.5 w-3.5" />
             <span>{hud.potions}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenWorldMap}
+            title="Weltkarte öffnen (M)"
+            className="cursor-pointer flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-sky-400/60 hover:bg-slate-700 whitespace-nowrap shrink-0"
+          >
+            <Map className="h-3.5 w-3.5 text-sky-300" />
+            <span className="hidden sm:inline">Karte (M)</span>
           </button>
 
           <button

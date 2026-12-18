@@ -41,7 +41,7 @@ export function createStarterCharacter(username: string, role: OnlineRole = 'Kri
   return {
     heroName: username,
     role,
-    lastZone: 'town',
+    lastZone: 'city_bastion',
     floorNumber: 0,
     level: 1,
     xp: 0,
@@ -75,6 +75,19 @@ export function createStarterCharacter(username: string, role: OnlineRole = 'Kri
     },
     quests: [],
     burningSlayHits: 0,
+    stash: [],
+    materials: {
+      scrap_iron: 8,
+      tough_leather: 4,
+      arcane_dust: 2,
+      rune_splinter: 0,
+      star_ore: 0,
+      ember_core: 0,
+      void_essence: 0,
+      primal_crystal: 0,
+    },
+    discoveredCities: ['city_bastion'],
+    currentZoneId: 'city_bastion',
   };
 }
 
@@ -90,11 +103,18 @@ export function normalizeCharacter(
 ): StoredCharacterJson {
   const starter = createStarterCharacter(heroName, role);
   if (!raw || typeof raw !== 'object') return starter;
+  const discovered = Array.isArray(raw.discoveredCities) && raw.discoveredCities.length > 0
+    ? Array.from(new Set(['city_bastion', ...raw.discoveredCities.filter((c): c is string => typeof c === 'string')]))
+    : ['city_bastion'];
   return {
     ...starter,
     ...raw,
     heroName,
     role,
+    stash: Array.isArray(raw.stash) ? raw.stash.slice(0, 48) : [],
+    materials: { ...starter.materials, ...(raw.materials && typeof raw.materials === 'object' ? raw.materials : {}) },
+    discoveredCities: discovered,
+    currentZoneId: typeof raw.currentZoneId === 'string' && raw.currentZoneId.length > 0 ? raw.currentZoneId : 'city_bastion',
   };
 }
 

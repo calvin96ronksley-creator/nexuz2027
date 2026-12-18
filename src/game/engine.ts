@@ -18,7 +18,15 @@ import {
   createStarterSkills,
   SKILL_DEFS,
 } from './rpgData';
-import { generateTownFloor } from './town';
+import {
+  CRAFT_RECIPES,
+  MATERIAL_MAP,
+  canAffordRecipe,
+  createStarterMaterials,
+  getSalvageYield,
+} from './crafting';
+import { generateCityFloor } from './town';
+import { getWorldNode, WORLD_NODE_MAP } from './world';
 import type { MultiplayerClient, OnlineCharacterData, RemoteActionEvent } from './multiplayer';
 import { BIOME_PALETTES, getSprites, type SpriteBank } from './sprites';
 import type {
@@ -61,6 +69,7 @@ import {
   MAX_CONSUMABLE_STACK,
   MAX_INVENTORY_SIZE,
   MAX_RUNE_GEM_BAG_SIZE,
+  MAX_STASH_SIZE,
   RARITY_META,
   TILE_SIZE,
 } from './types';
@@ -110,6 +119,9 @@ interface SavedRunData {
   skills?: Record<SkillId, number>;
   quests?: QuestProgress[];
   burningSlayHits?: number;
+  stash?: EquipmentItem[];
+  materials?: Record<string, number>;
+  discoveredCities?: string[];
 }
 
 function loadRecords(): RecordsData {
@@ -240,6 +252,8 @@ export class NexuzEngine {
   private onlineAutosaveAccum = 0;
   private titleHotkeyBlocked = false;
   private onChatCallback: ((msg: OnlineChatMessage | OnlineChatMessage[], reset?: boolean) => void) | null = null;
+  private currentZoneId = 'city_bastion';
+  private merchantStock: EquipmentItem[] = [];
 
   private handleResizeBound: () => void;
   private handleKeyDownBound: (e: KeyboardEvent) => void;
@@ -559,6 +573,9 @@ export class NexuzEngine {
       skillPoints: 1,
       skills: createStarterSkills(),
       burningSlayHits: 0,
+      stash: [],
+      materials: createStarterMaterials(),
+      discoveredCities: ['city_bastion'],
     };
     const st = computePlayerStats(p);
     p.maxHp = st.maxHp;
@@ -676,6 +693,14 @@ export class NexuzEngine {
     this.player.skillPoints = character.skillPoints ?? 1;
     this.player.skills = { ...createStarterSkills(), ...(character.skills || {}) };
     this.player.burningSlayHits = character.burningSlayHits ?? 0;
+    this.player.stash = Array.isArray(character.stash) ? character.stash.slice(0, MAX_STASH_SIZE) : [];
+    this.player.materials = {
+      ...createStarterMaterials(),
+      ...(character.materials && typeof character.materials === 'object' ? character.materials : {}),
+    };
+    this.player.discoveredCities = Array.isArray(character.discoveredCities) && character.discoveredCities.length > 0
+      ? Array.from(new Set(['city_bastion', ...character.discoveredCities]))
+      : ['city_bastion'];
     this.quests = Array.isArray(character.quests) && character.quests.length > 0
       ? character.quests
       : createStarterQuests();
@@ -766,12 +791,12 @@ export class NexuzEngine {
 
     this.toasts = [];
     this.activeBookTab = 'inventory';
-    // Always spawn online players in the Town / Safe Zone!
-    this.loadFloor(0, false);
+    // Always spawn online players in the starting sanctuary city "Bastion von Nexuz"!
+    this.loadFloor(0, false, 'city_bastion');
     this.phase = 'PLAYING';
     mp.connect();
     this.scheduleOnlineSave(true);
-    this.addToast('Bastion von Nexuz', `Willkommen, ${character.heroName}! · Sichere Zone`, 'rare', '#38bdf8');
+    this.addToast('Bastion von Nexuz', `Willkommen, ${character.heroName}! · Sichere Stadt`, 'rare', '#38bdf8');
     this.emitHud();
   }
 
@@ -833,12 +858,11 @@ export class NexuzEngine {
   }
 
   public returnToTown(): void {
-    if (this.gameMode !== 'online') return;
     sound.unlock();
     sound.portalEnter();
     this.player.hp = this.player.maxHp;
     this.player.stamina = this.player.maxStamina;
-    this.loadFloor(0, false);
+    this.loadFloor(0, false, 'city_bastion');
     this.phase = 'PLAYING';
     this.scheduleOnlineSave(true);
     this.addToast('Bastion von Nexuz', 'Zurück in der sicheren Stadt', undefined, '#38bdf8');
@@ -846,7 +870,7 @@ export class NexuzEngine {
   }
 
   private buildOnlineCharacterSnapshot(): OnlineCharacterData {
-    const zone = this.floor.isSafeZone ? 'town' : `floor_${this.floor.floorNumber}`;
+    const zone = this.currentZoneId || (this.floor.isSafeZone ? 'city_bastion' : `floor_${this.floor.floorNumber}`);
     return {
       heroName: this.onlineUsername || this.player.heroName,
       role: this.onlineRole || 'Krieger',
@@ -877,6 +901,10 @@ export class NexuzEngine {
       skills: { ...this.player.skills },
       quests: this.quests.map((q) => ({ ...q })),
       burningSlayHits: this.player.burningSlayHits,
+      stash: [...this.player.stash],
+      materials: { ...this.player.materials },
+      discoveredCities: [...this.player.discoveredCities],
+      currentZoneId: zone,
     };
   }
 
@@ -927,6 +955,14 @@ export class NexuzEngine {
     this.player.skillPoints = save.skillPoints ?? 1;
     this.player.skills = { ...createStarterSkills(), ...(save.skills ?? {}) };
     this.player.burningSlayHits = save.burningSlayHits ?? 0;
+    this.player.stash = Array.isArray(save.stash) ? save.stash.slice(0, MAX_STASH_SIZE) : [];
+    this.player.materials = {
+      ...createStarterMaterials(),
+      ...(save.materials && typeof save.materials === 'object' ? save.materials : {}),
+    };
+    this.player.discoveredCities = Array.isArray(save.discoveredCities) && save.discoveredCities.length > 0
+      ? Array.from(new Set(['city_bastion', ...save.discoveredCities]))
+      : ['city_bastion'];
     this.quests = save.quests && save.quests.length > 0 ? save.quests : createStarterQuests();
 
     const st = computePlayerStats(this.player);
@@ -983,13 +1019,52 @@ export class NexuzEngine {
       skills: this.player.skills,
       quests: this.quests,
       burningSlayHits: this.player.burningSlayHits,
+      stash: this.player.stash,
+      materials: this.player.materials,
+      discoveredCities: this.player.discoveredCities,
     };
     persistRun(data);
     this.savedRunCache = data;
   }
 
-  private loadFloor(floorNumber: number, updateBest: boolean): void {
-    this.floor = floorNumber === 0 ? generateTownFloor() : generateDungeonFloor(floorNumber);
+  private refreshMerchantStock(levelHint?: number): void {
+    const lvl = Math.max(1, levelHint ?? this.player.level);
+    const items: EquipmentItem[] = [
+      generateEquipment(lvl, 'weapon', 'common', 0.1),
+      generateEquipment(lvl, 'armor', 'common', 0.1),
+      generateEquipment(lvl, 'weapon', 'rare', 0.25),
+      generateEquipment(lvl, 'armor', 'rare', 0.25),
+      generateEquipment(lvl, 'ring', 'rare', 0.2),
+      generateEquipment(lvl, 'amulet', Math.random() < 0.35 ? 'epic' : 'rare', 0.3),
+    ];
+    this.merchantStock = items;
+  }
+
+  private loadFloor(floorNumber: number, updateBest: boolean, zoneId?: string): void {
+    const targetNode = zoneId ? WORLD_NODE_MAP[zoneId] : undefined;
+    if (targetNode) {
+      this.currentZoneId = targetNode.id;
+      if (targetNode.kind === 'city') {
+        this.floor = generateCityFloor(targetNode);
+        this.refreshMerchantStock(Math.max(1, this.player.level));
+        if (!this.player.discoveredCities.includes(targetNode.id)) {
+          this.player.discoveredCities.push(targetNode.id);
+          this.addToast('Neuer Wegpunkt entdeckt!', targetNode.name, 'rare', '#38bdf8');
+          this.scheduleOnlineSave(true);
+        }
+      } else {
+        this.floor = generateDungeonFloor(targetNode.floorDifficulty ?? Math.max(1, floorNumber), targetNode);
+      }
+    } else if (floorNumber === 0) {
+      const bastion = getWorldNode('city_bastion');
+      this.currentZoneId = bastion.id;
+      this.floor = generateCityFloor(bastion);
+      this.refreshMerchantStock(Math.max(1, this.player.level));
+    } else {
+      this.currentZoneId = `floor_${floorNumber}`;
+      this.floor = generateDungeonFloor(floorNumber);
+    }
+
     this.projectiles = [];
     this.hazards = [];
     this.slashes = [];
@@ -1017,21 +1092,211 @@ export class NexuzEngine {
     this.camY = this.player.y;
 
     if (this.gameMode === 'online' && this.mpClient) {
-      const zone = floorNumber === 0 ? 'town' : `floor_${floorNumber}`;
-      this.mpClient.sendZone(zone, this.player.x, this.player.y);
+      this.mpClient.sendZone(this.currentZoneId, this.player.x, this.player.y);
     }
 
-    if (floorNumber > 0) {
-      this.runStats.floorReached = Math.max(this.runStats.floorReached, floorNumber);
+    if (this.floor.floorNumber > 0) {
+      this.runStats.floorReached = Math.max(this.runStats.floorReached, this.floor.floorNumber);
       this.syncQuestProgress();
       if (updateBest) {
-        if (floorNumber > this.records.bestFloor) {
-          this.records.bestFloor = floorNumber;
+        if (this.floor.floorNumber > this.records.bestFloor) {
+          this.records.bestFloor = this.floor.floorNumber;
           saveRecords(this.records);
         }
         this.runStats.bestFloor = this.records.bestFloor;
       }
     }
+  }
+
+  public travelToZone(zoneId: string): void {
+    const node = WORLD_NODE_MAP[zoneId];
+    if (!node) return;
+    sound.unlock();
+    sound.portalEnter();
+    if (node.kind === 'city') {
+      this.player.hp = this.player.maxHp;
+      this.player.stamina = this.player.maxStamina;
+      this.loadFloor(0, false, node.id);
+      this.addToast(node.name, `${node.themeLabel} · Sichere Stadt`, 'rare', '#38bdf8');
+    } else {
+      this.loadFloor(node.floorDifficulty ?? 1, true, node.id);
+      this.addToast(node.name, `${node.themeLabel} · Stufe ${node.floorDifficulty ?? 1}`, undefined, '#f59e0b');
+    }
+    this.phase = 'PLAYING';
+    if (this.gameMode === 'online') {
+      this.scheduleOnlineSave(true);
+    } else {
+      this.saveCurrentProgress(this.floor.floorNumber);
+    }
+    this.emitHud();
+  }
+
+  public teleportToCity(cityId: string): void {
+    const node = WORLD_NODE_MAP[cityId];
+    if (!node || node.kind !== 'city') return;
+    if (!this.player.discoveredCities.includes(cityId)) {
+      this.addToast('Wegpunkt unentdeckt', 'Besuche diese Stadt zuerst zu Fuß!', undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    this.travelToZone(cityId);
+  }
+
+  public openWorldMap(): void {
+    sound.unlock();
+    sound.uiClick();
+    if (this.phase === 'WORLD_MAP') {
+      this.phase = 'PLAYING';
+    } else if (this.phase !== 'TITLE' && this.phase !== 'GAME_OVER') {
+      this.phase = 'WORLD_MAP';
+    }
+    this.emitHud();
+  }
+
+  public closeCityModal(): void {
+    sound.uiClick();
+    this.phase = 'PLAYING';
+    this.emitHud();
+  }
+
+  public sellToMerchant(itemId: string): void {
+    this.sellItem(itemId);
+  }
+
+  public buyFromMerchant(itemId: string): void {
+    const idx = this.merchantStock.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.merchantStock[idx];
+    const buyPrice = Math.max(15, item.value * 2);
+    if (this.player.gold < buyPrice) {
+      this.addToast('Nicht genug Gold', `Benötigt ${buyPrice} Gold`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    if (this.player.inventory.length >= MAX_INVENTORY_SIZE) {
+      this.addToast('Rucksack voll', `Maximal ${MAX_INVENTORY_SIZE} Gegenstände`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    this.player.gold -= buyPrice;
+    this.merchantStock.splice(idx, 1);
+    this.player.inventory.push(item);
+    sound.sell();
+    this.addToast(`Gekauft: ${item.name}`, RARITY_META[item.rarity].label, item.rarity, RARITY_META[item.rarity].color);
+    this.scheduleOnlineSave();
+    this.emitHud();
+  }
+
+  public buyMerchantPotion(): void {
+    const price = 25;
+    if (this.player.gold < price) {
+      this.addToast('Nicht genug Gold', `Ein Heiltrank kostet ${price} Gold`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    if (this.player.potions >= this.player.maxPotions) {
+      this.addToast('Tränke voll', `Maximal ${this.player.maxPotions} Heiltränke`, undefined, '#fbbf24');
+      this.emitHud();
+      return;
+    }
+    this.player.gold -= price;
+    this.player.potions += 1;
+    sound.potion();
+    this.addToast('Heiltrank gekauft', `${this.player.potions}/${this.player.maxPotions} bereit`, undefined, '#38bdf8');
+    this.scheduleOnlineSave();
+    this.emitHud();
+  }
+
+  public salvageItem(itemId: string): void {
+    const idx = this.player.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.player.inventory[idx];
+    const yields = getSalvageYield(item);
+    this.player.inventory.splice(idx, 1);
+    const parts: string[] = [];
+    for (const [materialId, amount] of Object.entries(yields)) {
+      this.player.materials[materialId] = (this.player.materials[materialId] ?? 0) + amount;
+      const def = MATERIAL_MAP[materialId];
+      parts.push(`+${amount} ${def?.name ?? materialId}`);
+    }
+    sound.chestOpen();
+    this.addToast(`Zerlegt: ${item.name}`, parts.join(' · '), item.rarity, '#fb923c');
+    if (this.gameMode === 'online') {
+      this.scheduleOnlineSave();
+    } else {
+      this.saveCurrentProgress(this.floor.floorNumber);
+    }
+    this.emitHud();
+  }
+
+  public craftRecipe(recipeId: string): void {
+    const recipe = CRAFT_RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return;
+    if (!canAffordRecipe(recipe, this.player.gold, this.player.materials)) {
+      this.addToast('Materialien fehlen', recipe.name, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    if (this.player.inventory.length >= MAX_INVENTORY_SIZE) {
+      this.addToast('Rucksack voll', `Maximal ${MAX_INVENTORY_SIZE} Gegenstände`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    this.player.gold -= recipe.goldCost;
+    for (const [materialId, amount] of Object.entries(recipe.materials)) {
+      this.player.materials[materialId] = Math.max(0, (this.player.materials[materialId] ?? 0) - amount);
+    }
+    const crafted = generateEquipment(Math.max(1, this.player.level), recipe.slot, recipe.rarity, 0.3);
+    crafted.rarity = recipe.rarity;
+    crafted.name = recipe.name;
+    this.player.inventory.push(crafted);
+    this.runStats.lootFound++;
+    sound.chestOpen();
+    this.addToast(`Geschmiedet: ${crafted.name}`, RARITY_META[crafted.rarity].label, crafted.rarity, RARITY_META[crafted.rarity].color);
+    if (this.gameMode === 'online') {
+      this.scheduleOnlineSave();
+    } else {
+      this.saveCurrentProgress(this.floor.floorNumber);
+    }
+    this.emitHud();
+  }
+
+  public depositToStash(itemId: string): void {
+    if (this.player.stash.length >= MAX_STASH_SIZE) {
+      this.addToast('Truhe voll', `Maximal ${MAX_STASH_SIZE} Gegenstände in der Truhe`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    const idx = this.player.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const [item] = this.player.inventory.splice(idx, 1);
+    this.player.stash.push(item);
+    sound.equip();
+    if (this.gameMode === 'online') {
+      this.scheduleOnlineSave(true);
+    } else {
+      this.saveCurrentProgress(this.floor.floorNumber);
+    }
+    this.emitHud();
+  }
+
+  public withdrawFromStash(itemId: string): void {
+    if (this.player.inventory.length >= MAX_INVENTORY_SIZE) {
+      this.addToast('Rucksack voll', `Maximal ${MAX_INVENTORY_SIZE} Gegenstände im Rucksack`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    const idx = this.player.stash.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const [item] = this.player.stash.splice(idx, 1);
+    this.player.inventory.push(item);
+    sound.equip();
+    if (this.gameMode === 'online') {
+      this.scheduleOnlineSave(true);
+    } else {
+      this.saveCurrentProgress(this.floor.floorNumber);
+    }
+    this.emitHud();
   }
 
   public advanceToNextFloor(): void {
@@ -1057,7 +1322,16 @@ export class NexuzEngine {
     if (this.phase === 'PLAYING') {
       this.phase = 'PAUSED';
       sound.uiClick();
-    } else if (this.phase === 'PAUSED' || this.phase === 'INVENTORY' || this.phase === 'SHRINE') {
+    } else if (
+      this.phase === 'PAUSED' ||
+      this.phase === 'INVENTORY' ||
+      this.phase === 'SHRINE' ||
+      this.phase === 'MERCHANT' ||
+      this.phase === 'BLACKSMITH' ||
+      this.phase === 'STASH' ||
+      this.phase === 'TELEPORTER' ||
+      this.phase === 'WORLD_MAP'
+    ) {
       this.phase = 'PLAYING';
       sound.uiClick();
     }
@@ -1680,6 +1954,10 @@ export class NexuzEngine {
     }
     if (code === 'KeyO') {
       if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('friends');
+      return;
+    }
+    if (code === 'KeyM') {
+      if (this.phase === 'PLAYING' || this.phase === 'WORLD_MAP') this.openWorldMap();
       return;
     }
 
@@ -3198,12 +3476,43 @@ export class NexuzEngine {
   private performInteract(): void {
     const p = this.player;
 
-    // 1. Portal to next floor
+    // 1. Connected Exit Portal (World Map city/dungeon links)
+    const exitPortal = this.floor.props.find(
+      (pr) => pr.kind === 'exit_portal' && pr.targetZoneId && Math.hypot(pr.x - p.x, pr.y - p.y) < 44,
+    );
+    if (exitPortal?.targetZoneId) {
+      this.travelToZone(exitPortal.targetZoneId);
+      return;
+    }
+
+    // 1b. Classic floor portal
     const portal = this.floor.props.find(
       (pr) => pr.kind === 'portal' && Math.hypot(pr.x - p.x, pr.y - p.y) < 42,
     );
     if (portal) {
       this.advanceToNextFloor();
+      return;
+    }
+
+    // 1c. City NPCs & Facilities (Merchant, Blacksmith, Stash, Waypoint)
+    const cityProp = this.floor.props.find(
+      (pr) =>
+        (pr.kind === 'merchant' || pr.kind === 'blacksmith' || pr.kind === 'stash' || pr.kind === 'waypoint') &&
+        Math.hypot(pr.x - p.x, pr.y - p.y) < 52,
+    );
+    if (cityProp) {
+      sound.uiClick();
+      if (cityProp.kind === 'merchant') {
+        if (this.merchantStock.length === 0) this.refreshMerchantStock();
+        this.phase = 'MERCHANT';
+      } else if (cityProp.kind === 'blacksmith') {
+        this.phase = 'BLACKSMITH';
+      } else if (cityProp.kind === 'stash') {
+        this.phase = 'STASH';
+      } else if (cityProp.kind === 'waypoint') {
+        this.phase = 'TELEPORTER';
+      }
+      this.emitHud();
       return;
     }
 
@@ -3401,6 +3710,19 @@ export class NexuzEngine {
   private computeInteractPrompt(): InteractPrompt | null {
     const p = this.player;
     const keyTag = this.usingGamepad ? '[X]' : '[E]';
+    const exitPortal = this.floor.props.find(
+      (pr) => pr.kind === 'exit_portal' && pr.targetZoneId && Math.hypot(pr.x - p.x, pr.y - p.y) < 52,
+    );
+    if (exitPortal?.targetZoneId) {
+      const target = WORLD_NODE_MAP[exitPortal.targetZoneId];
+      return {
+        label: `${keyTag} → ${target?.name ?? exitPortal.label ?? 'Portal'}`,
+        sublabel: target ? target.themeLabel : undefined,
+        color: '#38bdf8',
+        kind: 'exit_portal',
+      };
+    }
+
     const portal = this.floor.props.find(
       (pr) => pr.kind === 'portal' && Math.hypot(pr.x - p.x, pr.y - p.y) < 48,
     );
@@ -3411,6 +3733,54 @@ export class NexuzEngine {
           : `${keyTag} Portal betreten → Ebene ${this.floor.floorNumber + 1}`,
         color: '#38bdf8',
         kind: 'portal',
+      };
+    }
+
+    const merchant = this.floor.props.find(
+      (pr) => pr.kind === 'merchant' && Math.hypot(pr.x - p.x, pr.y - p.y) < 52,
+    );
+    if (merchant) {
+      return {
+        label: `${keyTag} Händler ansprechen`,
+        sublabel: 'Kaufen & gegen Gold verkaufen',
+        color: '#34d399',
+        kind: 'merchant',
+      };
+    }
+
+    const blacksmith = this.floor.props.find(
+      (pr) => pr.kind === 'blacksmith' && Math.hypot(pr.x - p.x, pr.y - p.y) < 52,
+    );
+    if (blacksmith) {
+      return {
+        label: `${keyTag} Schmied ansprechen`,
+        sublabel: 'Zerlegen & Schmieden',
+        color: '#fb923c',
+        kind: 'blacksmith',
+      };
+    }
+
+    const stash = this.floor.props.find(
+      (pr) => pr.kind === 'stash' && Math.hypot(pr.x - p.x, pr.y - p.y) < 52,
+    );
+    if (stash) {
+      return {
+        label: `${keyTag} Persönliche Truhe öffnen`,
+        sublabel: `${this.player.stash.length}/${MAX_STASH_SIZE} Lagerplätze`,
+        color: '#fbbf24',
+        kind: 'stash',
+      };
+    }
+
+    const waypoint = this.floor.props.find(
+      (pr) => pr.kind === 'waypoint' && Math.hypot(pr.x - p.x, pr.y - p.y) < 52,
+    );
+    if (waypoint) {
+      return {
+        label: `${keyTag} Teleporter-Wegpunkt nutzen`,
+        sublabel: `${this.player.discoveredCities.length}/6 Städte entdeckt`,
+        color: '#38bdf8',
+        kind: 'waypoint',
       };
     }
 
@@ -3691,6 +4061,11 @@ export class NexuzEngine {
       onlinePlayersInZone: this.gameMode === 'online' ? this.remotePlayers.size + 1 : 0,
       onlineUsername: this.onlineUsername,
       onlineRole: this.onlineRole,
+      currentZoneId: this.currentZoneId,
+      stash: [...this.player.stash],
+      materials: { ...this.player.materials },
+      discoveredCities: [...this.player.discoveredCities],
+      merchantStock: [...this.merchantStock],
     });
   }
 
@@ -3879,11 +4254,29 @@ export class NexuzEngine {
       ctx.restore();
     }
 
-    // 3. Portal (flat on ground)
+    // 3. Portals & Waypoints (flat on ground)
     const portalFrame = Math.floor(this.elapsed * 6) % 4;
+    const drawLabel = (text: string, x: number, y: number, color: string) => {
+      ctx.save();
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      const w = ctx.measureText(text).width + 8;
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.82)';
+      ctx.fillRect(Math.round(x - w / 2), Math.round(y - 10), Math.round(w), 12);
+      ctx.fillStyle = color;
+      ctx.fillText(text, Math.round(x), Math.round(y - 1));
+      ctx.restore();
+    };
+
     for (const pr of this.floor.props) {
-      if (pr.kind === 'portal') {
+      if (pr.kind === 'portal' || pr.kind === 'exit_portal') {
         ctx.drawImage(this.sprites.props.portal[portalFrame], pr.x - 28, pr.y - 28, 56, 56);
+        if (pr.kind === 'exit_portal' && pr.label) {
+          drawLabel(pr.label, pr.x, pr.y - 28, '#7dd3fc');
+        }
+      } else if (pr.kind === 'waypoint') {
+        ctx.drawImage(this.sprites.props.waypoint[portalFrame], pr.x - 26, pr.y - 26, 52, 52);
+        drawLabel('Teleporter', pr.x, pr.y - 28, '#bae6fd');
       }
     }
 
@@ -3899,7 +4292,7 @@ export class NexuzEngine {
     const torchFrame = Math.floor(this.elapsed * 7) % 3;
 
     for (const pr of this.floor.props) {
-      if (pr.kind === 'portal') continue;
+      if (pr.kind === 'portal' || pr.kind === 'exit_portal' || pr.kind === 'waypoint') continue;
       if (Math.abs(pr.x - this.camX) > halfW || Math.abs(pr.y - this.camY) > halfH) continue;
       drawList.push({
         y: pr.y,
@@ -3930,6 +4323,22 @@ export class NexuzEngine {
             ctx.fillStyle = 'rgba(0,0,0,0.35)';
             ctx.fillRect(pr.x - 20, pr.y + 12, 40, 8);
             ctx.drawImage(this.sprites.props.shrine, pr.x - 20, pr.y - 32, 40, 48);
+            drawLabel('Heilschrein', pr.x, pr.y - 34, '#7dd3fc');
+          } else if (pr.kind === 'merchant') {
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillRect(pr.x - 14, pr.y + 12, 28, 6);
+            ctx.drawImage(this.sprites.props.merchant, pr.x - 20, pr.y - 30, 40, 44);
+            drawLabel('Händler', pr.x, pr.y - 26, '#6ee7b7');
+          } else if (pr.kind === 'blacksmith') {
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillRect(pr.x - 16, pr.y + 12, 32, 6);
+            ctx.drawImage(this.sprites.props.blacksmith, pr.x - 20, pr.y - 30, 40, 44);
+            drawLabel('Schmied', pr.x, pr.y - 26, '#fdba74');
+          } else if (pr.kind === 'stash') {
+            ctx.fillStyle = 'rgba(0,0,0,0.38)';
+            ctx.fillRect(pr.x - 18, pr.y + 10, 36, 7);
+            ctx.drawImage(this.sprites.props.stash, pr.x - 20, pr.y - 22, 40, 36);
+            drawLabel('Truhe', pr.x, pr.y - 24, '#fde68a');
           }
         },
       });

@@ -1,0 +1,266 @@
+import type { BiomeId, EnemyKind } from './types';
+
+export interface WorldNode {
+  id: string;
+  name: string;
+  kind: 'city' | 'dungeon';
+  biome: BiomeId;
+  themeLabel: string;
+  description: string;
+  recommendedLevel: number;
+  floorDifficulty: number;
+  mapX: number; // percentage 0..100 on world map
+  mapY: number; // percentage 0..100 on world map
+  connections: string[];
+  enemyPool?: EnemyKind[];
+  bossKind?: EnemyKind;
+  color: string;
+}
+
+/**
+ * 6 widely separated sanctuary cities + 9 interconnected themed dungeon zones.
+ * Every city includes: Merchant (Händler), Blacksmith (Schmied), Stash Chest (Truhe), Healer Shrine & Waypoint Teleporter!
+ */
+export const WORLD_NODES: WorldNode[] = [
+  // ======================== 6 CITIES ========================
+  {
+    id: 'city_bastion',
+    name: 'Bastion von Nexuz',
+    kind: 'city',
+    biome: 'crypt',
+    themeLabel: 'Anfangsstadt',
+    description: 'Sicheres Bollwerk im Herzen der Welt mit Händler, Schmied, Truhe & Teleporter.',
+    recommendedLevel: 1,
+    floorDifficulty: 1,
+    mapX: 50,
+    mapY: 54,
+    connections: ['zone_old_crypt', 'zone_magma_gorge', 'zone_frost_pass', 'zone_rotting_wood'],
+    color: '#38bdf8',
+  },
+  {
+    id: 'city_ignis',
+    name: 'Glutfeste Ignis',
+    kind: 'city',
+    biome: 'lava',
+    themeLabel: 'Vulkanstadt',
+    description: 'Festung der Schmiede inmitten glühender Basaltfelder.',
+    recommendedLevel: 4,
+    floorDifficulty: 4,
+    mapX: 84,
+    mapY: 74,
+    connections: ['zone_magma_gorge', 'zone_obsidian_forge'],
+    color: '#fb923c',
+  },
+  {
+    id: 'city_borealis',
+    name: 'Frostwacht Borealis',
+    kind: 'city',
+    biome: 'frost',
+    themeLabel: 'Eisstadt',
+    description: 'Hochburg im ewigen Schnee, geschützt von kristallenen Wällen.',
+    recommendedLevel: 4,
+    floorDifficulty: 4,
+    mapX: 16,
+    mapY: 26,
+    connections: ['zone_frost_pass', 'zone_glacier_crypt', 'zone_thunder_peaks'],
+    color: '#67e8f9',
+  },
+  {
+    id: 'city_sylvan',
+    name: 'Moosburg Sylvan',
+    kind: 'city',
+    biome: 'swamp',
+    themeLabel: 'Sumpfstadt',
+    description: 'Alte Tempelstadt im verborgenen Nebelmoor.',
+    recommendedLevel: 3,
+    floorDifficulty: 3,
+    mapX: 18,
+    mapY: 78,
+    connections: ['zone_rotting_wood', 'zone_moor_catacombs'],
+    color: '#4ade80',
+  },
+  {
+    id: 'city_vael',
+    name: 'Knochenhafen Vael',
+    kind: 'city',
+    biome: 'crypt',
+    themeLabel: 'Katakombenstadt',
+    description: 'Nebelverhangene Grabstadt der Knochenmeister.',
+    recommendedLevel: 4,
+    floorDifficulty: 4,
+    mapX: 82,
+    mapY: 28,
+    connections: ['zone_old_crypt', 'zone_thunder_peaks'],
+    color: '#cbd5e1',
+  },
+  {
+    id: 'city_aether',
+    name: 'Sturmwarte Aether',
+    kind: 'city',
+    biome: 'storm',
+    themeLabel: 'Himmelszitadelle',
+    description: 'Legendäre Bastion über den Gewitterwolken.',
+    recommendedLevel: 7,
+    floorDifficulty: 7,
+    mapX: 50,
+    mapY: 12,
+    connections: ['zone_storm_citadel'],
+    color: '#c084fc',
+  },
+
+  // ======================== 9 THEMED DUNGEONS ========================
+  {
+    id: 'zone_old_crypt',
+    name: 'Alte Gruft',
+    kind: 'dungeon',
+    biome: 'crypt',
+    themeLabel: 'Gruft · Untote',
+    description: 'Skelettkrieger, Gruftschleime und Dunkelmagier bewachen den Weg nach Vael.',
+    recommendedLevel: 1,
+    floorDifficulty: 1,
+    mapX: 67,
+    mapY: 39,
+    connections: ['city_bastion', 'city_vael'],
+    enemyPool: ['slime', 'skeleton', 'bat', 'mage'],
+    bossKind: 'boss_vaelgor',
+    color: '#94a3b8',
+  },
+  {
+    id: 'zone_magma_gorge',
+    name: 'Magmaschlucht',
+    kind: 'dungeon',
+    biome: 'lava',
+    themeLabel: 'Lava · Glut & Asche',
+    description: 'Glimmende Golems, Enthäutete und Lavaspinnen lauern über brodelnder Lava.',
+    recommendedLevel: 2,
+    floorDifficulty: 2,
+    mapX: 68,
+    mapY: 66,
+    connections: ['city_bastion', 'zone_obsidian_forge', 'city_ignis'],
+    enemyPool: ['ember_golem', 'flayed', 'lava_spider', 'lava_slime'],
+    bossKind: 'boss_ignis',
+    color: '#f97316',
+  },
+  {
+    id: 'zone_obsidian_forge',
+    name: 'Obsidian-Schmiede',
+    kind: 'dungeon',
+    biome: 'lava',
+    themeLabel: 'Lava · Höllenglut',
+    description: 'Tiefe Vulkankammern voller Enthäuteter, Lavaspinnen und mächtiger Glutgolems.',
+    recommendedLevel: 5,
+    floorDifficulty: 5,
+    mapX: 74,
+    mapY: 85,
+    connections: ['zone_magma_gorge', 'city_ignis'],
+    enemyPool: ['ember_golem', 'flayed', 'lava_spider', 'lava_slime'],
+    bossKind: 'boss_ignis',
+    color: '#ef4444',
+  },
+  {
+    id: 'zone_frost_pass',
+    name: 'Eiskluft',
+    kind: 'dungeon',
+    biome: 'frost',
+    themeLabel: 'Frost · Eis & Schnee',
+    description: 'Frostkrieger, Kristallspinnen und Gletschergolems blockieren den Nordpass.',
+    recommendedLevel: 2,
+    floorDifficulty: 2,
+    mapX: 32,
+    mapY: 40,
+    connections: ['city_bastion', 'zone_glacier_crypt', 'city_borealis'],
+    enemyPool: ['frost_warrior', 'crystal_spider', 'glacier_golem', 'bat'],
+    bossKind: 'boss_boreas',
+    color: '#38bdf8',
+  },
+  {
+    id: 'zone_glacier_crypt',
+    name: 'Gletschergruft',
+    kind: 'dungeon',
+    biome: 'frost',
+    themeLabel: 'Frost · Ewiges Eis',
+    description: 'Tiefe Eishöhlen unter der Frostwacht, regiert von Frostkönig Boreas.',
+    recommendedLevel: 5,
+    floorDifficulty: 5,
+    mapX: 16,
+    mapY: 48,
+    connections: ['zone_frost_pass', 'city_borealis'],
+    enemyPool: ['frost_warrior', 'crystal_spider', 'glacier_golem'],
+    bossKind: 'boss_boreas',
+    color: '#06b6d4',
+  },
+  {
+    id: 'zone_rotting_wood',
+    name: 'Fauliger Forst',
+    kind: 'dungeon',
+    biome: 'swamp',
+    themeLabel: 'Sumpf · Gift & Wald',
+    description: 'Waldspinnen, Sumpfhexen und Dornengolems zwischen giftigen Moortümpeln.',
+    recommendedLevel: 2,
+    floorDifficulty: 2,
+    mapX: 34,
+    mapY: 66,
+    connections: ['city_bastion', 'zone_moor_catacombs', 'city_sylvan'],
+    enemyPool: ['slime', 'swamp_witch', 'forest_spider', 'thorn_golem'],
+    bossKind: 'boss_thornak',
+    color: '#22c55e',
+  },
+  {
+    id: 'zone_moor_catacombs',
+    name: 'Moorkatakomben',
+    kind: 'dungeon',
+    biome: 'swamp',
+    themeLabel: 'Sumpf · Tiefes Moor',
+    description: 'Überwucherte Gewölbe mit Dornengolems und Mooswächter Thornak.',
+    recommendedLevel: 4,
+    floorDifficulty: 4,
+    mapX: 30,
+    mapY: 86,
+    connections: ['zone_rotting_wood', 'city_sylvan'],
+    enemyPool: ['swamp_witch', 'forest_spider', 'thorn_golem', 'slime'],
+    bossKind: 'boss_thornak',
+    color: '#16a34a',
+  },
+  {
+    id: 'zone_thunder_peaks',
+    name: 'Donnerzinnen',
+    kind: 'dungeon',
+    biome: 'storm',
+    themeLabel: 'Sturm · Blitz & Asche',
+    description: 'Sturmgeister, Aschenspinnen und Blitzgolems toben zwischen den Gipfeln.',
+    recommendedLevel: 5,
+    floorDifficulty: 5,
+    mapX: 50,
+    mapY: 32,
+    connections: ['city_borealis', 'city_vael', 'zone_storm_citadel'],
+    enemyPool: ['storm_spirit', 'ash_spider', 'storm_golem', 'mage'],
+    bossKind: 'boss_aetherion',
+    color: '#a855f7',
+  },
+  {
+    id: 'zone_storm_citadel',
+    name: 'Zitadelle des Sturms',
+    kind: 'dungeon',
+    biome: 'storm',
+    themeLabel: 'Sturm · Hochzitadelle',
+    description: 'Das letzte Bollwerk vor der Sturmwarte Aether.',
+    recommendedLevel: 7,
+    floorDifficulty: 7,
+    mapX: 50,
+    mapY: 22,
+    connections: ['zone_thunder_peaks', 'city_aether'],
+    enemyPool: ['storm_spirit', 'ash_spider', 'storm_golem', 'flayed'],
+    bossKind: 'boss_aetherion',
+    color: '#9333ea',
+  },
+];
+
+export const WORLD_NODE_MAP: Record<string, WorldNode> = Object.fromEntries(
+  WORLD_NODES.map((n) => [n.id, n]),
+);
+
+export const CITY_NODES = WORLD_NODES.filter((n) => n.kind === 'city');
+
+export function getWorldNode(zoneId: string): WorldNode {
+  return WORLD_NODE_MAP[zoneId] ?? WORLD_NODE_MAP.city_bastion;
+}

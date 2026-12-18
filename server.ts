@@ -25,7 +25,25 @@ const HOST = process.env.HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 const USERNAME_RE = /^[a-zA-Z0-9ÄÖÜäöüß_-]{3,20}$/;
-const ZONE_RE = /^(town|floor_[1-9][0-9]{0,2})$/;
+const ZONE_RE = /^(town|city_[a-z_]{2,20}|zone_[a-z_]{2,24}|floor_[1-9][0-9]{0,2})$/;
+const VALID_CITY_IDS = new Set([
+  'city_bastion',
+  'city_ignis',
+  'city_borealis',
+  'city_sylvan',
+  'city_vael',
+  'city_aether',
+]);
+const VALID_MATERIAL_IDS = [
+  'scrap_iron',
+  'tough_leather',
+  'arcane_dust',
+  'rune_splinter',
+  'star_ore',
+  'ember_core',
+  'void_essence',
+  'primal_crystal',
+];
 const VALID_FACING = new Set(['down', 'up', 'left', 'right']);
 const VALID_ACTIONS = new Set(['slash', 'spin', 'burningSlay', 'meteor', 'dash']);
 
@@ -48,7 +66,23 @@ function sanitizeCharacterPayload(
   if (!raw || typeof raw !== 'object') return fallback;
   const src = raw as Record<string, unknown>;
 
-  const rawZone = typeof src.lastZone === 'string' && ZONE_RE.test(src.lastZone) ? src.lastZone : 'town';
+  const rawZone = typeof src.lastZone === 'string' && ZONE_RE.test(src.lastZone) ? src.lastZone : 'city_bastion';
+  const rawCurrentZone =
+    typeof src.currentZoneId === 'string' && ZONE_RE.test(src.currentZoneId) ? src.currentZoneId : rawZone;
+  const rawMaterials = (src.materials && typeof src.materials === 'object' && !Array.isArray(src.materials)
+    ? src.materials
+    : {}) as Record<string, unknown>;
+  const materials: Record<string, number> = {};
+  for (const key of VALID_MATERIAL_IDS) {
+    materials[key] = clampInt(rawMaterials[key], fallback.materials?.[key] ?? 0, 0, 99999);
+  }
+  const rawCities = Array.isArray(src.discoveredCities) ? src.discoveredCities : fallback.discoveredCities ?? ['city_bastion'];
+  const discoveredCities = Array.from(
+    new Set([
+      'city_bastion',
+      ...rawCities.filter((c): c is string => typeof c === 'string' && VALID_CITY_IDS.has(c)),
+    ]),
+  ).slice(0, 6);
 
   const rawAttrs = (src.attributes && typeof src.attributes === 'object' ? src.attributes : {}) as Record<string, unknown>;
   const attributes = {
@@ -84,7 +118,7 @@ function sanitizeCharacterPayload(
     heroName: username,
     role,
     lastZone: rawZone,
-    floorNumber: rawZone === 'town' ? 0 : clampInt(src.floorNumber, 1, 0, 999),
+    floorNumber: rawZone === 'town' || rawZone.startsWith('city_') ? 0 : clampInt(src.floorNumber, 1, 0, 999),
     level: clampInt(src.level, fallback.level, 1, 999),
     xp: clampInt(src.xp, fallback.xp, 0, 100_000_000),
     xpToNext: clampInt(src.xpToNext, fallback.xpToNext, 10, 100_000_000),
@@ -110,6 +144,10 @@ function sanitizeCharacterPayload(
     skills,
     quests: sanitizeArray(src.quests, 40),
     burningSlayHits: clampInt(src.burningSlayHits, fallback.burningSlayHits, 0, 10_000_000),
+    stash: sanitizeArray(src.stash, 48),
+    materials,
+    discoveredCities,
+    currentZoneId: rawCurrentZone,
   };
 }
 
@@ -359,7 +397,7 @@ async function startServer(): Promise<void> {
 
           const role = asValidRole(user.role);
           const character = normalizeCharacter(user.characterJson, user.username, role);
-          const startZone = 'town';
+          const startZone = 'city_bastion';
           const state: ActivePlayerState = {
             dbId: user.id,
             id: user.uid,
@@ -449,7 +487,9 @@ async function startServer(): Promise<void> {
           .filter((p) => p.zone === nextZone && p.id !== player.id)
           .map(publicPlayerState);
 
-        const chatHistory = nextZone === 'town' ? await getRecentChatMessages('town', 20) : [];
+        const chatHistory = nextZone === 'town' || nextZone.startsWith('city_')
+          ? await getRecentChatMessages(nextZone, 20)
+          : [];
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({
             type: 'zone:snapshot',

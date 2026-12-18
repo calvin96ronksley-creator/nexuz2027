@@ -4,6 +4,11 @@ export type GamePhase =
   | 'PAUSED'
   | 'INVENTORY'
   | 'SHRINE'
+  | 'MERCHANT'
+  | 'BLACKSMITH'
+  | 'STASH'
+  | 'TELEPORTER'
+  | 'WORLD_MAP'
   | 'GAME_OVER'
   | 'VICTORY_FLOOR';
 
@@ -110,7 +115,7 @@ export interface GroundLoot {
 
 export type TileKind = 'void' | 'floor' | 'floor_alt' | 'wall' | 'wall_top' | 'pillar' | 'water' | 'lava' | 'gate_closed' | 'gate_open' | 'portal';
 
-export type BiomeId = 'crypt' | 'catacombs' | 'citadel';
+export type BiomeId = 'crypt' | 'catacombs' | 'citadel' | 'lava' | 'frost' | 'swamp' | 'storm';
 
 export type RoomKind = 'start' | 'combat' | 'treasure' | 'shrine' | 'boss';
 
@@ -130,16 +135,41 @@ export interface DungeonRoom {
 
 export interface PropEntity {
   id: string;
-  kind: 'torch' | 'pot' | 'chest' | 'chest_gold' | 'shrine' | 'portal';
+  kind: 'torch' | 'pot' | 'chest' | 'chest_gold' | 'shrine' | 'portal' | 'merchant' | 'blacksmith' | 'stash' | 'waypoint' | 'exit_portal';
   x: number; // world px
   y: number;
   opened?: boolean;
   broken?: boolean;
   active?: boolean;
   roomId: number;
+  targetZoneId?: string;
+  label?: string;
 }
 
-export type EnemyKind = 'slime' | 'skeleton' | 'bat' | 'mage' | 'golem' | 'boss_vaelgor' | 'boss_thornak' | 'boss_ignis';
+export type EnemyKind =
+  | 'slime'
+  | 'skeleton'
+  | 'bat'
+  | 'mage'
+  | 'golem'
+  | 'ember_golem'
+  | 'flayed'
+  | 'lava_spider'
+  | 'lava_slime'
+  | 'frost_warrior'
+  | 'crystal_spider'
+  | 'glacier_golem'
+  | 'swamp_witch'
+  | 'forest_spider'
+  | 'thorn_golem'
+  | 'storm_spirit'
+  | 'ash_spider'
+  | 'storm_golem'
+  | 'boss_vaelgor'
+  | 'boss_thornak'
+  | 'boss_ignis'
+  | 'boss_boreas'
+  | 'boss_aetherion';
 
 export interface Enemy {
   id: string;
@@ -323,6 +353,9 @@ export interface Player {
   skillPoints: number;
   skills: Record<SkillId, number>;
   burningSlayHits: number;
+  stash: EquipmentItem[];
+  materials: Record<string, number>;
+  discoveredCities: string[];
 }
 
 export type BookTab = 'character' | 'skills' | 'quests' | 'inventory' | 'party' | 'guild' | 'friends';
@@ -429,6 +462,8 @@ export interface DungeonFloor {
   bossDefeated: boolean;
   portalOpen: boolean;
   isSafeZone?: boolean;
+  zoneId?: string;
+  themeLabel?: string;
 }
 
 export type GameMode = 'offline' | 'online';
@@ -458,7 +493,7 @@ export interface InteractPrompt {
   label: string;
   sublabel?: string;
   color: string;
-  kind: 'loot' | 'chest' | 'shrine' | 'portal';
+  kind: 'loot' | 'chest' | 'shrine' | 'portal' | 'merchant' | 'blacksmith' | 'stash' | 'waypoint' | 'exit_portal';
 }
 
 export interface ToastNotice {
@@ -540,10 +575,16 @@ export interface HudSnapshot {
   onlinePlayersInZone: number;
   onlineUsername: string | null;
   onlineRole: MemberRole | null;
+  currentZoneId: string;
+  stash: EquipmentItem[];
+  materials: Record<string, number>;
+  discoveredCities: string[];
+  merchantStock: EquipmentItem[];
 }
 
 export const MAX_PARTY_SIZE = 4;
 export const MAX_GUILD_SIZE = 32;
+export const MAX_STASH_SIZE = 48;
 
 export const TILE_SIZE = 32; // world pixels per tile (rendered from crisp 16x16 sprites at 2x)
 export const MAX_INVENTORY_SIZE = 24;
@@ -554,31 +595,31 @@ export const MAX_CONSUMABLE_STACK = 10;
 
 export const RARITY_META: Record<Rarity, { label: string; color: string; bg: string; border: string; symbol: string }> = {
   common: {
-    label: 'Gewöhnlich',
+    label: 'Standard',
     color: '#cbd5e1',
     bg: 'rgba(51, 65, 85, 0.55)',
     border: '#64748b',
     symbol: '◆',
   },
   rare: {
-    label: 'Selten',
+    label: 'Magisch',
     color: '#60a5fa',
     bg: 'rgba(30, 64, 175, 0.35)',
     border: '#3b82f6',
     symbol: '◈',
   },
   epic: {
-    label: 'Episch',
-    color: '#c084fc',
-    bg: 'rgba(88, 28, 135, 0.38)',
-    border: '#a855f7',
+    label: 'Selten',
+    color: '#facc15',
+    bg: 'rgba(133, 77, 14, 0.38)',
+    border: '#eab308',
     symbol: '✦',
   },
   legendary: {
-    label: 'Legendär',
-    color: '#fbbf24',
-    bg: 'rgba(146, 64, 14, 0.42)',
-    border: '#f59e0b',
+    label: 'Unique',
+    color: '#fb923c',
+    bg: 'rgba(154, 52, 18, 0.45)',
+    border: '#f97316',
     symbol: '★',
   },
 };

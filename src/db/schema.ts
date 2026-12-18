@@ -31,6 +31,10 @@ export interface StoredCharacterJson {
   skills: Record<string, number>;
   quests: unknown[];
   burningSlayHits: number;
+  stash?: unknown[];
+  materials?: Record<string, number>;
+  discoveredCities?: string[];
+  currentZoneId?: string;
 }
 
 export const users = pgTable('users', {

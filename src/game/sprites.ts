@@ -413,6 +413,216 @@ const IGNIS_0 = [
 ];
 
 // ==========================================
+// CUSTOM SPIDER & FLAYED ("Enthäuteter") GRIDS
+// ==========================================
+const SPIDER_0 = [
+  '................',
+  'o.o..........o.o',
+  'olo..oooooo..olo',
+  '.oloobBBBBboolo.',
+  '..oobBhhhhBboo..',
+  '..ooobBBBBbooo..',
+  '.olooBBBBBBoolo.',
+  'olo.oBeeBeeo.olo',
+  'o...oBeeeeBo...o',
+  '.o..ooBBBBoo..o.',
+  '.lo..o.oo.o..ol.',
+  '..o..........o..',
+  '................',
+];
+
+const SPIDER_1 = [
+  '................',
+  '.o............o.',
+  '.lo..oooooo..ol.',
+  '.oloobBBBBboolo.',
+  '..oobBhhhhBboo..',
+  'o.ooobBBBBbooo.o',
+  'oloooBBBBBBooool',
+  '.ol.oBeeBeeo.lo.',
+  '....oBeeeeBo....',
+  '..o.ooBBBBoo.o..',
+  '..lo.o.oo.o.ol..',
+  '..o..........o..',
+  '................',
+];
+
+const FLAYED_0 = [
+  '.....oooooo.....',
+  '....orRRRRro....',
+  '...oRrwwwwrRo...',
+  '...oRoeRRoerRo..',
+  '...oRRRRRRRRo...',
+  '....oRwdwdwRo...',
+  '...ooRrrrrrRoo..',
+  '..orRorRRRrRoro.',
+  '.oRr.oRwRwRo.rRo',
+  '.o...oRRRRRo..o.',
+  '.....oRr.rRo....',
+  '....oRro.orRo...',
+  '....oRro.orRo...',
+  '....ooo...ooo...',
+];
+
+// Themed enemy palettes
+const LAVA_SPIDER_PAL: Record<string, string> = {
+  o: '#140707', b: '#450a0a', B: '#991b1b', h: '#f97316', l: '#dc2626', e: '#fde047',
+};
+const CRYSTAL_SPIDER_PAL: Record<string, string> = {
+  o: '#081524', b: '#0369a1', B: '#38bdf8', h: '#e0f2fe', l: '#0ea5e9', e: '#fef08a',
+};
+const FOREST_SPIDER_PAL: Record<string, string> = {
+  o: '#09140c', b: '#166534', B: '#22c55e', h: '#bef264', l: '#4d7c0f', e: '#f87171',
+};
+const ASH_SPIDER_PAL: Record<string, string> = {
+  o: '#0f1016', b: '#334155', B: '#64748b', h: '#fde047', l: '#475569', e: '#38bdf8',
+};
+const FLAYED_PAL: Record<string, string> = {
+  o: '#1a0606', r: '#ef4444', R: '#991b1b', w: '#fecaca', d: '#450a0a', e: '#fde047',
+};
+const EMBER_GOLEM_PAL: Record<string, string> = {
+  o: '#120808', s: '#57534e', S: '#292524', d: '#1c1917', m: '#ea580c', M: '#f97316', e: '#fde047',
+};
+const LAVA_SLIME_PAL: Record<string, string> = {
+  o: '#1a0606', g: '#f97316', G: '#dc2626', d: '#7f1d1d', h: '#fef08a', e: '#450a0a',
+};
+const FROST_WARRIOR_PAL: Record<string, string> = {
+  o: '#0a1420', w: '#e0f2fe', W: '#7dd3fc', d: '#0369a1', e: '#0f172a', r: '#38bdf8', s: '#bae6fd',
+};
+const GLACIER_GOLEM_PAL: Record<string, string> = {
+  o: '#0a1624', s: '#bae6fd', S: '#38bdf8', d: '#0c4a6e', m: '#e0f2fe', M: '#f0f9ff', e: '#fde047',
+};
+const SWAMP_WITCH_PAL: Record<string, string> = {
+  o: '#0b140d', b: '#365314', B: '#4d7c0f', d: '#1a2e05', g: '#a3e635', f: '#c084fc', e: '#fde047', s: '#713f12',
+};
+const THORN_GOLEM_PAL: Record<string, string> = {
+  o: '#0d140a', s: '#57534e', S: '#3f3f46', d: '#1c1917', m: '#65a30d', M: '#a3e635', e: '#facc15',
+};
+const STORM_SPIRIT_PAL: Record<string, string> = {
+  o: '#081020', p: '#1d4ed8', P: '#3b82f6', d: '#1e3a8a', e: '#fef08a', w: '#e0f2fe',
+};
+const STORM_GOLEM_PAL: Record<string, string> = {
+  o: '#0b1020', s: '#94a3b8', S: '#475569', d: '#1e293b', m: '#38bdf8', M: '#fde047', e: '#e0f2fe',
+};
+const BOREAS_PAL: Record<string, string> = {
+  o: '#07121f', w: '#e0f2fe', W: '#7dd3fc', d: '#0284c7', g: '#bae6fd', G: '#38bdf8', r: '#0369a1', R: '#0c4a6e', e: '#fef08a', s: '#f0f9ff',
+};
+const AETHERION_PAL: Record<string, string> = {
+  o: '#080e24', r: '#2563eb', R: '#1e40af', d: '#172554', f: '#38bdf8', y: '#fde047', w: '#e0f2fe', g: '#facc15', s: '#64748b',
+};
+
+function buildNpc(robe: string, robeDark: string, hair: string, accent: string, hasAnvil: boolean): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(20, 22);
+  const pal: Record<string, string> = {
+    o: '#0f131b',
+    s: '#f1c27d',
+    S: '#c68642',
+    h: hair,
+    r: robe,
+    R: robeDark,
+    a: accent,
+    m: '#64748b',
+    M: '#334155',
+    g: '#fbbf24',
+  };
+  const grid = hasAnvil
+    ? [
+        '.....oooooo.........',
+        '....ohhhhhho........',
+        '....ohssssho........',
+        '....oSsoosSo........',
+        '....oSSSSSSo........',
+        '...oorrrrrroo.......',
+        '..orRrrggrrRro..mm..',
+        '..orRrrrrrrRro.oMMo.',
+        '..oSRrrRRrrRSo..oM..',
+        '...oRRRRRRRRo..oMMo.',
+        '...oRrrRRrrRo..oMMo.',
+        '...oRRooooRRo..oMMo.',
+        '...oRRooooRRo..oooo.',
+        '...oSSo..oSSo.......',
+        '...oooo..oooo.......',
+      ]
+    : [
+        '......oooooo........',
+        '.....ohhhhhho.......',
+        '.....oaasssao.......',
+        '.....oSsoosSo.......',
+        '.....oSSSSSSo.......',
+        '....oorrrrrroo......',
+        '...orRrrggrrRro.....',
+        '...orRraaarrrRro....',
+        '...oSRrrrrrrRSo.....',
+        '....oRRRRRRRRo......',
+        '....oRrrggrrRo......',
+        '....oRRrrrrRRo......',
+        '....oRRooooRRo......',
+        '....oSSo..oSSo......',
+        '....oooo..oooo......',
+      ];
+  drawGrid(ctx, grid, pal, 0, 5);
+  return c;
+}
+
+function buildStashChest(): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(20, 18);
+  const pal: Record<string, string> = {
+    o: '#0b0e14',
+    w: '#92400e',
+    W: '#78350f',
+    d: '#451a03',
+    g: '#fbbf24',
+    G: '#d97706',
+    c: '#38bdf8',
+    h: '#e0f2fe',
+  };
+  const grid = [
+    '..oooooooooooooooo..',
+    '.ogGwwwwwwwwwwwwGgo.',
+    'ogGWWWWWWWWWWWWWWGgo',
+    'oWWggggggccggggggWWo',
+    'oWWGGGGGhchhGGGGGWWo',
+    'oggggggggccggggggggo',
+    'oWWWWWWWWWWWWWWWWWWo',
+    'oWWddWWWWWWWWWWddWWo',
+    'oWWddWWWWggWWWWddWWo',
+    'oGWWWWWWWGGWWWWWWGWo',
+    'oGddWWWWWWWWWWWWddGo',
+    '.oggggggggggggggggo.',
+    '..oooooooooooooooo..',
+  ];
+  drawGrid(ctx, grid, pal, 0, 3);
+  return c;
+}
+
+function buildWaypoint(frame: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(26, 26);
+  const cx = 13;
+  const cy = 13;
+  for (let y = 0; y < 26; y++) {
+    for (let x = 0; x < 26; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d > 12) continue;
+      if (d > 10) {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (d > 8) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (d > 5.5) {
+        ctx.fillStyle = (Math.floor(Math.atan2(y - cy, x - cx) * 3 + frame) % 2 === 0) ? '#38bdf8' : '#1d4ed8';
+        ctx.fillRect(x, y, 1, 1);
+      } else {
+        ctx.fillStyle = frame % 2 === 0 ? '#e0f2fe' : '#7dd3fc';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  return c;
+}
+
+
+// ==========================================
 // BIOME PALETTES FOR 16x16 TILES
 // ==========================================
 export interface BiomePalette {
@@ -485,6 +695,74 @@ export const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     liquidHi: '#f97316',
     fog: 'rgba(18, 10, 12, 0.22)',
   },
+  lava: {
+    bg: '#160706',
+    floor: '#361f1e',
+    floorAlt: '#2b1817',
+    floorCrack: '#190b0a',
+    floorSpec: '#522f2a',
+    wallTop: '#1a0c0b',
+    wallTopHi: '#9a3412',
+    wallFace: '#431f1b',
+    wallFaceMid: '#301513',
+    wallFaceDark: '#1c0b0a',
+    wallMortar: '#120606',
+    accent: '#ea580c',
+    liquid: '#dc2626',
+    liquidHi: '#facc15',
+    fog: 'rgba(28, 8, 6, 0.20)',
+  },
+  frost: {
+    bg: '#08131d',
+    floor: '#274054',
+    floorAlt: '#203647',
+    floorCrack: '#122230',
+    floorSpec: '#4a7696',
+    wallTop: '#10202e',
+    wallTopHi: '#7dd3fc',
+    wallFace: '#2e516b',
+    wallFaceMid: '#213c52',
+    wallFaceDark: '#152838',
+    wallMortar: '#0b1620',
+    accent: '#38bdf8',
+    liquid: '#0284c7',
+    liquidHi: '#bae6fd',
+    fog: 'rgba(14, 30, 48, 0.20)',
+  },
+  swamp: {
+    bg: '#0a120a',
+    floor: '#233322',
+    floorAlt: '#1d2b1c',
+    floorCrack: '#111b11',
+    floorSpec: '#354f32',
+    wallTop: '#101a10',
+    wallTopHi: '#4d7c0f',
+    wallFace: '#2a3d27',
+    wallFaceMid: '#1f2e1d',
+    wallFaceDark: '#141f13',
+    wallMortar: '#0b110b',
+    accent: '#65a30d',
+    liquid: '#365314',
+    liquidHi: '#a3e635',
+    fog: 'rgba(12, 24, 10, 0.22)',
+  },
+  storm: {
+    bg: '#090e1c',
+    floor: '#262f47',
+    floorAlt: '#1f273d',
+    floorCrack: '#121829',
+    floorSpec: '#44547d',
+    wallTop: '#101526',
+    wallTopHi: '#60a5fa',
+    wallFace: '#2d3959',
+    wallFaceMid: '#212b45',
+    wallFaceDark: '#151c2e',
+    wallMortar: '#0b0f1c',
+    accent: '#facc15',
+    liquid: '#1d4ed8',
+    liquidHi: '#7dd3fc',
+    fog: 'rgba(10, 18, 38, 0.20)',
+  },
 };
 
 export interface SpriteBank {
@@ -509,6 +787,10 @@ export interface SpriteBank {
     shrine: HTMLCanvasElement;
     torch: HTMLCanvasElement[];
     portal: HTMLCanvasElement[];
+    merchant: HTMLCanvasElement;
+    blacksmith: HTMLCanvasElement;
+    stash: HTMLCanvasElement;
+    waypoint: HTMLCanvasElement[];
   };
 }
 
@@ -930,6 +1212,28 @@ export function getSprites(): SpriteBank {
   const thornak0 = compile(THORNAK_0, THORNAK_PAL);
   const ignis0 = compile(IGNIS_0, IGNIS_PAL);
 
+  const emberGolem0 = compile(GOLEM_0, EMBER_GOLEM_PAL);
+  const flayed0 = compile(FLAYED_0, FLAYED_PAL);
+  const lavaSpider0 = compile(SPIDER_0, LAVA_SPIDER_PAL);
+  const lavaSpider1 = compile(SPIDER_1, LAVA_SPIDER_PAL);
+  const lavaSlime0 = compile(SLIME_0, LAVA_SLIME_PAL);
+  const lavaSlime1 = compile(SLIME_1, LAVA_SLIME_PAL);
+  const frostWarrior0 = compile(SKELE_0, FROST_WARRIOR_PAL);
+  const crystalSpider0 = compile(SPIDER_0, CRYSTAL_SPIDER_PAL);
+  const crystalSpider1 = compile(SPIDER_1, CRYSTAL_SPIDER_PAL);
+  const glacierGolem0 = compile(GOLEM_0, GLACIER_GOLEM_PAL);
+  const swampWitch0 = compile(MAGE_0, SWAMP_WITCH_PAL);
+  const forestSpider0 = compile(SPIDER_0, FOREST_SPIDER_PAL);
+  const forestSpider1 = compile(SPIDER_1, FOREST_SPIDER_PAL);
+  const thornGolem0 = compile(GOLEM_0, THORN_GOLEM_PAL);
+  const stormSpirit0 = compile(BAT_0, STORM_SPIRIT_PAL);
+  const stormSpirit1 = compile(BAT_1, STORM_SPIRIT_PAL);
+  const ashSpider0 = compile(SPIDER_0, ASH_SPIDER_PAL);
+  const ashSpider1 = compile(SPIDER_1, ASH_SPIDER_PAL);
+  const stormGolem0 = compile(GOLEM_0, STORM_GOLEM_PAL);
+  const boreas0 = compile(VAELGOR_0, BOREAS_PAL);
+  const aetherion0 = compile(IGNIS_0, AETHERION_PAL);
+
   const buildBiome = (b: BiomeId) => {
     const p = BIOME_PALETTES[b];
     return {
@@ -956,14 +1260,33 @@ export function getSprites(): SpriteBank {
       bat: [bat0, bat1],
       mage: [mage0, mage1],
       golem: [golem0, golem1],
+      ember_golem: [emberGolem0, flipCanvasX(emberGolem0)],
+      flayed: [flayed0, flipCanvasX(flayed0)],
+      lava_spider: [lavaSpider0, lavaSpider1],
+      lava_slime: [lavaSlime0, lavaSlime1],
+      frost_warrior: [frostWarrior0, flipCanvasX(frostWarrior0)],
+      crystal_spider: [crystalSpider0, crystalSpider1],
+      glacier_golem: [glacierGolem0, flipCanvasX(glacierGolem0)],
+      swamp_witch: [swampWitch0, flipCanvasX(swampWitch0)],
+      forest_spider: [forestSpider0, forestSpider1],
+      thorn_golem: [thornGolem0, flipCanvasX(thornGolem0)],
+      storm_spirit: [stormSpirit0, stormSpirit1],
+      ash_spider: [ashSpider0, ashSpider1],
+      storm_golem: [stormGolem0, flipCanvasX(stormGolem0)],
       boss_vaelgor: [vaelgor0, flipCanvasX(vaelgor0)],
       boss_thornak: [thornak0, flipCanvasX(thornak0)],
       boss_ignis: [ignis0, flipCanvasX(ignis0)],
+      boss_boreas: [boreas0, flipCanvasX(boreas0)],
+      boss_aetherion: [aetherion0, flipCanvasX(aetherion0)],
     },
     tiles: {
       crypt: buildBiome('crypt'),
       catacombs: buildBiome('catacombs'),
       citadel: buildBiome('citadel'),
+      lava: buildBiome('lava'),
+      frost: buildBiome('frost'),
+      swamp: buildBiome('swamp'),
+      storm: buildBiome('storm'),
     },
     props: {
       pot: buildPot(false),
@@ -975,6 +1298,10 @@ export function getSprites(): SpriteBank {
       shrine: buildShrine(),
       torch: [buildTorch(0), buildTorch(1), buildTorch(2)],
       portal: [buildPortal(0), buildPortal(1), buildPortal(2), buildPortal(3)],
+      merchant: buildNpc('#047857', '#064e3b', '#92400e', '#fbbf24', false),
+      blacksmith: buildNpc('#991b1b', '#450a0a', '#475569', '#f97316', true),
+      stash: buildStashChest(),
+      waypoint: [buildWaypoint(0), buildWaypoint(1), buildWaypoint(2), buildWaypoint(3)],
     },
   };
 

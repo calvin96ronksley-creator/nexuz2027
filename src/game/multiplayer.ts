@@ -50,6 +50,10 @@ export interface OnlineCharacterData {
   skills: Record<SkillId, number>;
   quests: QuestProgress[];
   burningSlayHits: number;
+  stash?: EquipmentItem[];
+  materials?: Record<string, number>;
+  discoveredCities?: string[];
+  currentZoneId?: string;
 }
 
 export interface AuthResponse {
@@ -91,7 +95,7 @@ export class MultiplayerClient {
   private callbacks: MultiplayerCallbacks = {};
   private reconnectTimer: number | null = null;
   private intentionalClose = false;
-  private currentZone = 'town';
+  private currentZone = 'city_bastion';
   private lastMoveSentAt = 0;
   private lastMoveHash = '';
 
