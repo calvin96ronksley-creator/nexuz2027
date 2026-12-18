@@ -1,0 +1,1135 @@
+import type { BiomeId, EnemyKind, EquipmentItem, Rarity } from './types';
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  return [c, ctx];
+}
+
+function drawGrid(
+  ctx: CanvasRenderingContext2D,
+  grid: string[],
+  palette: Record<string, string>,
+  ox = 0,
+  oy = 0,
+): void {
+  for (let y = 0; y < grid.length; y++) {
+    const row = grid[y];
+    for (let x = 0; x < row.length; x++) {
+      const ch = row[x];
+      if (ch === '.' || ch === ' ') continue;
+      const col = palette[ch];
+      if (col) {
+        ctx.fillStyle = col;
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+    }
+  }
+}
+
+function flipCanvasX(src: HTMLCanvasElement): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(src.width, src.height);
+  ctx.translate(src.width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(src, 0, 0);
+  return c;
+}
+
+// ==========================================
+// HERO SPRITES (16x18 crisp retro knight)
+// Matches our warm amber/crimson/steel title artwork!
+// ==========================================
+const HERO_PAL: Record<string, string> = {
+  o: '#11141c', // dark outline
+  s: '#9fb0c8', // steel highlight
+  S: '#607089', // steel mid
+  d: '#394356', // steel shadow
+  g: '#fbbf24', // gold horn/trim
+  G: '#b45309', // gold shadow
+  r: '#c92a2a', // crimson cape highlight
+  R: '#7f1d1d', // crimson shadow
+  v: '#1e293b', // visor slit
+  e: '#fde68a', // eye glow
+  w: '#f59e0b', // sword blade glow
+  W: '#fef3c7', // sword edge
+  b: '#5b3a29', // boot / leather
+};
+
+const HERO_DOWN_0 = [
+  '..g...oooo...g..',
+  '..go.oSSsso.og..',
+  '...ooSssssSoo...',
+  '...oSSooooSSo...',
+  '...oSoevvveSo...',
+  '...oSSooooSSo...',
+  '..roogGGGGgoor..',
+  '.rrooSSggSSoorr.',
+  '.rr.oSSssSSo.rr.',
+  '.R..oSdSSdSo..R.',
+  '.R..oSSSSSSo..R.',
+  '....oSdooodSo...',
+  '....oSSo..oSSo..',
+  '....obbo..obbo..',
+  '....oooo..oooo..',
+];
+
+const HERO_DOWN_1 = [
+  '..g...oooo...g..',
+  '..go.oSSsso.og..',
+  '...ooSssssSoo...',
+  '...oSSooooSSo...',
+  '...oSoevvveSo...',
+  '...oSSooooSSo...',
+  '..roogGGGGgoor..',
+  '.rrooSSggSSoorr.',
+  '.rr.oSSssSSo.rr.',
+  '.R..oSdSSdSo..R.',
+  '.R..oSSSSSSo..R.',
+  '....oSdo.oSSo...',
+  '....obbo..oSdo..',
+  '....oooo..obbo..',
+  '..........oooo..',
+];
+
+const HERO_UP_0 = [
+  '..g...oooo...g..',
+  '..go.oSSsso.og..',
+  '...ooSssssSoo...',
+  '...oSSdSSdSSo...',
+  '...oSSddddSSo...',
+  '..ooogGGGGgooo..',
+  '.oorrrrrrrrroo..',
+  '.orRRRRrRRRRro..',
+  '.orrrrrrRRRRro..',
+  '.orRRRRrrrrRro..',
+  '.orrrRRRRrrrro..',
+  '..oRRRRRRRRRo...',
+  '...oSSo..oSSo...',
+  '...obbo..obbo...',
+  '...oooo..oooo...',
+];
+
+const HERO_RIGHT_0 = [
+  '.....g.oooo.....',
+  '....goSSssso....',
+  '....oSSssssso...',
+  '....oSSooosso...',
+  '....oSSoevvso...',
+  '....oSSooooso...',
+  '...roogGGggo....',
+  '..rroSSggssSo...',
+  '..rroSSssSSSo...',
+  '..RroSdSSdSSo...',
+  '..RroSSSSSSSo...',
+  '...roSdooodSo...',
+  '....oSSo..oSSo..',
+  '....obbo..obbo..',
+  '....oooo..oooo..',
+];
+
+// ==========================================
+// ENEMY SPRITES
+// ==========================================
+const SLIME_PAL: Record<string, string> = {
+  o: '#0f1f1d',
+  g: '#34d399',
+  G: '#10b981',
+  d: '#047857',
+  h: '#a7f3d0',
+  e: '#052e16',
+};
+
+const SLIME_0 = [
+  '................',
+  '................',
+  '................',
+  '.....oooooo.....',
+  '...ooGhhhhGoo...',
+  '..oGhggGGGgGGo..',
+  '.oGggGGGGGGGGGo.',
+  '.oGGeGGGGGGGeGo.',
+  '.oGGeGGGGGGGeGo.',
+  'oGGGGGGGGGGGGGGd',
+  'oGGGddddddddGGGd',
+  '.oGddddddddddGo.',
+  '..oooooooooooo..',
+  '................',
+];
+
+const SLIME_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '....oooooooo....',
+  '..ooGhhhhggGoo..',
+  '.oGhggggGGGGGGd.',
+  '.oGGeGGGGGGGeGd.',
+  'oGGGeGGGGGGGeGGd',
+  'oGGGGGGGGGGGGGGd',
+  'oGGGdddddddddddo',
+  '.oooooooooooooo.',
+  '................',
+];
+
+const SKELE_PAL: Record<string, string> = {
+  o: '#11141c',
+  w: '#e2e8f0',
+  W: '#cbd5e1',
+  d: '#64748b',
+  e: '#0f172a',
+  r: '#ef4444',
+  s: '#94a3b8',
+};
+
+const SKELE_0 = [
+  '.....oooooo.....',
+  '....oWWWWWWo....',
+  '...oWwwwwwwWo...',
+  '...oWoeWoWoeWo..',
+  '...oWWWWWWWWo...',
+  '....oWdWdWdWo...',
+  '.....oWWWWoo..s.',
+  '...ooWWddWWoo.s.',
+  '..oW.oWddWo.Wos.',
+  '..o..oWWWWo..oo.',
+  '.....oWddWo.....',
+  '....oWo..oWo....',
+  '....oWo..oWo....',
+  '....ooo..ooo....',
+];
+
+const BAT_PAL: Record<string, string> = {
+  o: '#0c0d14',
+  p: '#581c87',
+  P: '#7e22ce',
+  d: '#3b0764',
+  e: '#f87171',
+  w: '#f1f5f9',
+};
+
+const BAT_0 = [
+  '................',
+  'oo............oo',
+  'oPo..o....o..oPo',
+  'oPPooPoo.oPooPPo',
+  '.oPPpPPooPPpPPo.',
+  '.oPppPePPepPppPo',
+  '..odppPwwPppdo..',
+  '...ooPPPPPPoo...',
+  '.....o.oo.o.....',
+  '................',
+];
+
+const BAT_1 = [
+  '................',
+  '.....o....o.....',
+  '....oPoo.oPo....',
+  '...oPPoo.ooPo...',
+  '..oPPPePPepPPo..',
+  '.oPPppPwwPppPPo.',
+  'oPPddPPPPPPddPPo',
+  'oPo..oooooo..oPo',
+  'oo............oo',
+  '................',
+];
+
+const MAGE_PAL: Record<string, string> = {
+  o: '#0c0a16',
+  b: '#312e81',
+  B: '#4338ca',
+  d: '#1e1b4b',
+  g: '#fbbf24',
+  f: '#f97316',
+  e: '#fde047',
+  s: '#78350f',
+};
+
+const MAGE_0 = [
+  '......oooo......',
+  '.....oBBBBoo....',
+  '....oBBbbBBBo...',
+  '...oBBooooBBBo..',
+  '...oBodeedoBBo.f',
+  '...oBooooooBBo.e',
+  '..ooogGGGGgoo..s',
+  '.oBBBBggggBBBbos',
+  '.oBBdBBBBBBdBbos',
+  '.oBBdBBBBBBdBbos',
+  '.oBBBBdBBdBBBbos',
+  '..oBBddBBddBBo.s',
+  '..oBBBBBBBBBBoo.',
+  '...oooooooooo...',
+];
+
+const GOLEM_PAL: Record<string, string> = {
+  o: '#11151d',
+  s: '#94a3b8',
+  S: '#64748b',
+  d: '#334155',
+  m: '#4d7c0f',
+  M: '#65a30d',
+  e: '#f59e0b',
+};
+
+const GOLEM_0 = [
+  '....oooooooo....',
+  '..ooSSSMMMSSoo..',
+  '.oSSssssMMmmSSo.',
+  '.oSdddddddddddSo',
+  'oSSdooeSSoeoddSo',
+  'oSSddddddddddSSo',
+  'oSSoSSSSSSSSoSSo',
+  'oSSoSSmMMmSSoSSo',
+  'oSSoSSSSSSSSoSSo',
+  'oSSoSSddddSSoSSo',
+  '.oooSSooooSSooo.',
+  '...oSSo..oSSo...',
+  '...oSSo..oSSo...',
+  '...oooo..oooo...',
+];
+
+// BOSS 1: Knochenkönig Vaelgor (24x24)
+const VAELGOR_PAL: Record<string, string> = {
+  o: '#0b0e15',
+  w: '#f1f5f9',
+  W: '#cbd5e1',
+  d: '#64748b',
+  g: '#fbbf24',
+  G: '#b45309',
+  r: '#b91c1c',
+  R: '#7f1d1d',
+  e: '#38bdf8',
+  s: '#e2e8f0',
+};
+
+const VAELGOR_0 = [
+  '....gg...gggg...gg......',
+  '...ogg..ogGGgo..ggo.....',
+  '..oggo.oGggggGo.oggo....',
+  '..oGGo.oWWWWWWo.oGGo....',
+  '...oGooWwwwwwwWooGo.....',
+  '...ooWWwWWwwWWwWWoo.....',
+  '....oWWoeeWWeeoWWo......',
+  '....oWWoooWWoooWWo......',
+  '....oWWWWWWWWWWWWo......',
+  '.....oWdWdWdWdWdo.......',
+  '...ggooWWWWWWWWoogg..s..',
+  '..ogGoRRRRRRRRRRoGgo.s..',
+  '.oGGgoRrrrrrrrrRoGGosss.',
+  '.oWWooRrWWddWWrRooWWoss.',
+  '.oWWoRRrWWddWWrRRoWWoss.',
+  '.oWWoRRRWWWWWWrrRoWW.o..',
+  '..oooRRRrWddWrRRrooo.s..',
+  '...oRRRRrWWWWrRRRRo..s..',
+  '...oRRRRoWWWoRRRRRo..s..',
+  '...oRRRo.oWWo.oRRRo..s..',
+  '...oooo..oWdo..oooo..o..',
+  '........oWWWWo..........',
+  '........oWddWo..........',
+  '........oooooo..........',
+];
+
+// BOSS 2: Mooswächter Thornak (24x24)
+const THORNAK_PAL: Record<string, string> = {
+  o: '#0d140f',
+  s: '#64748b',
+  S: '#475569',
+  d: '#1e293b',
+  m: '#65a30d',
+  M: '#a3e635',
+  g: '#365314',
+  e: '#fde047',
+  b: '#78350f',
+};
+
+const THORNAK_0 = [
+  '....mm..oooooo..mm......',
+  '...oMMooMMMMMMooMMo.....',
+  '..oMggoSSssssSSoggMo....',
+  '..oSSSoSSssssSSoSSSo....',
+  '.oSSSSoSSddddSSoSSSSo...',
+  '.oSSddoooeSSoeooSddSo...',
+  '.oSSddddddddddddddSSo...',
+  'oSSmSSSdSSSSSSSSdSSmSo..',
+  'oSSMMSSSoSSSSSSoSSMMSSo.',
+  'oSmmSSSoSMMMMMSoSSmmSSo.',
+  'oSSSSSSoSMggggMSoSSSSSo.',
+  'oSddSSSoSSmMMmSSoSSddSo.',
+  'oSSSSSSoSSSSSSSSoSSSSSo.',
+  'oSSoSSSoSSddddSSoSSoSSo.',
+  'oSSoSSSoSSSSSSSSoSSoSSo.',
+  'oSSoSSSoSSooooSSoSSoSSo.',
+  'ooo.oooSSSo..oSSSooo.oo.',
+  '....oSSSSSo..oSSSSSo....',
+  '....oSSgSSo..oSSgSSo....',
+  '....oSSSSSo..oSSSSSo....',
+  '...oSSSSSSo..oSSSSSSo...',
+  '...oSSddSSo..oSSddSSo...',
+  '...oooooooo..oooooooo...',
+];
+
+// BOSS 3: Glutdrache Ignis (24x24)
+const IGNIS_PAL: Record<string, string> = {
+  o: '#140808',
+  r: '#dc2626',
+  R: '#991b1b',
+  d: '#450a0a',
+  f: '#f97316',
+  y: '#fde047',
+  w: '#fef9c3',
+  g: '#fbbf24',
+  s: '#374151',
+};
+
+const IGNIS_0 = [
+  '.oo...oo......oo...oo...',
+  'osyo.osoo....ooso.oyso..',
+  'oRRsoosRRo..oRRsossRRo..',
+  'oRRRooRRRRooRRRRooRRRo..',
+  '.oRRRRrrrrrrrrrrRRRRo...',
+  '.oRRRrrrryyrrrryyRRo....',
+  '..oRRrrooyyoooyyorRo....',
+  '..oRRRrrrrrrffffrRRo....',
+  '...oRRrffwwwwffrRRo.....',
+  'oo..ooRRffffffRRoo..oo..',
+  'oRRo.oRRrrrrrrRRo.oRRo..',
+  'oRRRoRRRRrrrrRRRRoRRRo..',
+  'oRRRRoRRffyyffRRooRRRo..',
+  'oRRdRoRRfyyyyfRRoRdRRo..',
+  '.oRRdoRRrffffrRRodRRo...',
+  '..ooo.oRRRRRRRRo.ooo....',
+  '......oRRrRRrRRo........',
+  '.....oRRrRo.oRrRo.......',
+  '.....oRRRo..oRRRo.......',
+  '.....oRRdo..oRdRo.......',
+  '....oRRRRo..oRRRRo......',
+  '....oyRyo....oyRyo......',
+  '....oooo......oooo......',
+];
+
+// ==========================================
+// BIOME PALETTES FOR 16x16 TILES
+// ==========================================
+export interface BiomePalette {
+  bg: string;
+  floor: string;
+  floorAlt: string;
+  floorCrack: string;
+  floorSpec: string;
+  wallTop: string;
+  wallTopHi: string;
+  wallFace: string;
+  wallFaceMid: string;
+  wallFaceDark: string;
+  wallMortar: string;
+  accent: string;
+  liquid: string;
+  liquidHi: string;
+  fog: string;
+}
+
+export const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
+  crypt: {
+    bg: '#0c0e16',
+    floor: '#293142',
+    floorAlt: '#242b3b',
+    floorCrack: '#191e2a',
+    floorSpec: '#374258',
+    wallTop: '#161b28',
+    wallTopHi: '#3d4a66',
+    wallFace: '#313a4f',
+    wallFaceMid: '#262e40',
+    wallFaceDark: '#1a202d',
+    wallMortar: '#121620',
+    accent: '#4f6236', // subtle moss
+    liquid: '#1d4d6b',
+    liquidHi: '#3d8cb8',
+    fog: 'rgba(12, 14, 22, 0.25)',
+  },
+  catacombs: {
+    bg: '#091214',
+    floor: '#213537',
+    floorAlt: '#1b2d2f',
+    floorCrack: '#112022',
+    floorSpec: '#304c4e',
+    wallTop: '#111d1f',
+    wallTopHi: '#375859',
+    wallFace: '#274244',
+    wallFaceMid: '#1f3436',
+    wallFaceDark: '#152425',
+    wallMortar: '#0d1819',
+    accent: '#6f8f45',
+    liquid: '#165a6e',
+    liquidHi: '#38a3b8',
+    fog: 'rgba(9, 18, 20, 0.25)',
+  },
+  citadel: {
+    bg: '#120a0c',
+    floor: '#332528',
+    floorAlt: '#2b1e21',
+    floorCrack: '#1b1214',
+    floorSpec: '#493538',
+    wallTop: '#1b1214',
+    wallTopHi: '#5e3b36',
+    wallFace: '#40292b',
+    wallFaceMid: '#311f21',
+    wallFaceDark: '#201416',
+    wallMortar: '#140c0d',
+    accent: '#b45309',
+    liquid: '#b91c1c',
+    liquidHi: '#f97316',
+    fog: 'rgba(18, 10, 12, 0.22)',
+  },
+};
+
+export interface SpriteBank {
+  hero: Record<'down' | 'up' | 'left' | 'right', HTMLCanvasElement[]>;
+  enemies: Record<EnemyKind, HTMLCanvasElement[]>;
+  tiles: Record<BiomeId, {
+    floor: HTMLCanvasElement[];
+    wallTop: HTMLCanvasElement;
+    wallFace: HTMLCanvasElement;
+    pillar: HTMLCanvasElement;
+    liquid: HTMLCanvasElement[];
+    gateClosed: HTMLCanvasElement;
+    gateOpen: HTMLCanvasElement;
+  }>;
+  props: {
+    pot: HTMLCanvasElement;
+    potBroken: HTMLCanvasElement;
+    chestClosed: HTMLCanvasElement;
+    chestOpen: HTMLCanvasElement;
+    chestGoldClosed: HTMLCanvasElement;
+    chestGoldOpen: HTMLCanvasElement;
+    shrine: HTMLCanvasElement;
+    torch: HTMLCanvasElement[];
+    portal: HTMLCanvasElement[];
+  };
+}
+
+let cachedBank: SpriteBank | null = null;
+
+function buildFloorTile(p: BiomePalette, variant: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  ctx.fillStyle = variant % 2 === 0 ? p.floor : p.floorAlt;
+  ctx.fillRect(0, 0, 16, 16);
+
+  // Subtle flagstone seams
+  ctx.fillStyle = p.floorCrack;
+  ctx.fillRect(0, 0, 16, 1);
+  ctx.fillRect(0, 8, 16, 1);
+  const splitA = variant % 2 === 0 ? 8 : 5;
+  const splitB = variant % 2 === 0 ? 3 : 11;
+  ctx.fillRect(splitA, 0, 1, 8);
+  ctx.fillRect(splitB, 8, 1, 8);
+
+  // Top edge stone highlights
+  ctx.fillStyle = p.floorSpec;
+  ctx.fillRect(1, 1, splitA - 2, 1);
+  ctx.fillRect(splitA + 1, 1, 14 - splitA, 1);
+  ctx.fillRect(1, 9, splitB - 2, 1);
+  ctx.fillRect(splitB + 1, 9, 14 - splitB, 1);
+
+  // Weathering pixels / moss
+  if (variant === 1) {
+    ctx.fillStyle = p.floorCrack;
+    ctx.fillRect(4, 4, 2, 1);
+    ctx.fillRect(12, 12, 1, 2);
+  } else if (variant === 2) {
+    ctx.fillStyle = p.accent;
+    ctx.fillRect(1, 1, 2, 1);
+    ctx.fillRect(1, 2, 1, 1);
+    ctx.fillRect(10, 9, 2, 1);
+  } else if (variant === 3) {
+    ctx.fillStyle = p.floorCrack;
+    ctx.fillRect(11, 3, 2, 1);
+    ctx.fillRect(12, 4, 1, 1);
+    ctx.fillStyle = p.floorSpec;
+    ctx.fillRect(3, 12, 1, 1);
+  }
+  return c;
+}
+
+function buildWallTopTile(p: BiomePalette): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  ctx.fillStyle = p.wallTop;
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = p.wallMortar;
+  ctx.fillRect(0, 7, 16, 1);
+  ctx.fillRect(8, 0, 1, 7);
+  ctx.fillRect(3, 8, 1, 8);
+  // Subtle bevel at bottom lip
+  ctx.fillStyle = p.wallTopHi;
+  ctx.fillRect(0, 14, 16, 2);
+  return c;
+}
+
+function buildWallFaceTile(p: BiomePalette): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  ctx.fillStyle = p.wallFace;
+  ctx.fillRect(0, 0, 16, 16);
+
+  // Brick cap highlight
+  ctx.fillStyle = p.wallTopHi;
+  ctx.fillRect(0, 0, 16, 2);
+
+  // Alternating bricks
+  ctx.fillStyle = p.wallFaceMid;
+  ctx.fillRect(0, 6, 16, 5);
+  ctx.fillStyle = p.wallFaceDark;
+  ctx.fillRect(0, 12, 16, 4);
+
+  // Mortar lines
+  ctx.fillStyle = p.wallMortar;
+  ctx.fillRect(0, 5, 16, 1);
+  ctx.fillRect(0, 11, 16, 1);
+  ctx.fillRect(7, 2, 1, 3);
+  ctx.fillRect(3, 6, 1, 5);
+  ctx.fillRect(12, 6, 1, 5);
+  ctx.fillRect(8, 12, 1, 4);
+
+  // Subtle moss pixel
+  ctx.fillStyle = p.accent;
+  ctx.fillRect(2, 5, 2, 1);
+  ctx.fillRect(13, 11, 2, 1);
+
+  return c;
+}
+
+function buildPillarTile(p: BiomePalette): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  // Base shadow on floor
+  ctx.fillStyle = p.floor;
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(1, 13, 14, 3);
+
+  ctx.fillStyle = p.wallMortar;
+  ctx.fillRect(2, 1, 12, 13);
+  ctx.fillStyle = p.wallTopHi;
+  ctx.fillRect(3, 1, 10, 4);
+  ctx.fillStyle = p.wallFace;
+  ctx.fillRect(3, 5, 10, 8);
+  ctx.fillStyle = p.wallFaceMid;
+  ctx.fillRect(4, 5, 3, 8);
+  ctx.fillStyle = p.wallFaceDark;
+  ctx.fillRect(10, 5, 3, 8);
+  ctx.fillStyle = p.accent;
+  ctx.fillRect(3, 11, 2, 2);
+  ctx.fillStyle = p.wallTopHi;
+  ctx.fillRect(3, 12, 10, 1);
+  return c;
+}
+
+function buildLiquidTile(p: BiomePalette, frame: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  ctx.fillStyle = p.liquid;
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = p.liquidHi;
+  const shift = frame * 3;
+  ctx.fillRect((2 + shift) % 14, 3, 3, 1);
+  ctx.fillRect((9 + shift) % 14, 8, 4, 1);
+  ctx.fillRect((4 + shift) % 14, 13, 3, 1);
+  return c;
+}
+
+function buildGateTile(p: BiomePalette, open: boolean): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  ctx.fillStyle = p.floorAlt;
+  ctx.fillRect(0, 0, 16, 16);
+  if (open) {
+    ctx.fillStyle = p.wallMortar;
+    ctx.fillRect(0, 0, 2, 16);
+    ctx.fillRect(14, 0, 2, 16);
+    return c;
+  }
+  ctx.fillStyle = '#0f1116';
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = '#7c2d12';
+  ctx.fillRect(0, 2, 16, 2);
+  ctx.fillRect(0, 11, 16, 2);
+  for (let x = 2; x < 16; x += 4) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(x, 0, 2, 16);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(x + 1, 0, 1, 16);
+  }
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillRect(6, 6, 4, 4);
+  ctx.fillStyle = '#0f1116';
+  ctx.fillRect(7, 7, 2, 2);
+  return c;
+}
+
+function buildChest(gold: boolean, open: boolean): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  const pal: Record<string, string> = gold
+    ? {
+        o: '#1a1105',
+        b: '#f59e0b',
+        B: '#b45309',
+        d: '#78350f',
+        t: '#fde68a',
+        g: '#38bdf8',
+      }
+    : {
+        o: '#120d0a',
+        b: '#92400e',
+        B: '#78350f',
+        d: '#451a03',
+        t: '#fbbf24',
+        g: '#e2e8f0',
+      };
+  const closedGrid = [
+    '................',
+    '................',
+    '...oooooooooo...',
+    '..otbbbbbbbbto..',
+    '.otBBBBBBBBBBto.',
+    '.oBBBBttttBBBBoo',
+    '.oBBBBtggtBBBBoo',
+    '.ottttBBBBtttt..',
+    '.oBBBBBBBBBBBBoo',
+    '.oBddBBBBBBddBoo',
+    '.otBddddddddBtoo',
+    '..oooooooooooo..',
+    '................',
+    '................',
+  ];
+  const openGrid = [
+    '...oooooooooo...',
+    '..oBddddddddBo..',
+    '.oBddddddddddBo.',
+    '.otttttttttttto.',
+    '..oBBggggggBBo..',
+    '.otBBBBBBBBBBto.',
+    '.oBBBBttttBBBBoo',
+    '.oBBBBtggtBBBBoo',
+    '.oBBBBBBBBBBBBoo',
+    '.oBddBBBBBBddBoo',
+    '.otBddddddddBtoo',
+    '..oooooooooooo..',
+    '................',
+    '................',
+  ];
+  drawGrid(ctx, open ? openGrid : closedGrid, pal, 0, 1);
+  return c;
+}
+
+function buildPot(broken: boolean): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 16);
+  const pal = { o: '#19100c', a: '#b45309', b: '#78350f', h: '#d97706' };
+  const intact = [
+    '................',
+    '................',
+    '.....oooooo.....',
+    '....oaahhaao....',
+    '.....obbbbo.....',
+    '....oahhhbbo....',
+    '...oahaaabbbo...',
+    '...oaaaaabbbo...',
+    '...oaaabbbbbo...',
+    '....obbbbbbo....',
+    '.....oooooo.....',
+    '................',
+  ];
+  const smashed = [
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+    '....oo...o......',
+    '..ooao..oao.oo..',
+    '..obbo.obbbobo..',
+    '...oo...ooooo...',
+    '................',
+  ];
+  drawGrid(ctx, broken ? smashed : intact, pal, 0, 2);
+  return c;
+}
+
+function buildShrine(): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(20, 24);
+  const pal = {
+    o: '#0d1321',
+    s: '#cbd5e1',
+    S: '#64748b',
+    d: '#334155',
+    w: '#38bdf8',
+    W: '#e0f2fe',
+    g: '#fbbf24',
+  };
+  const grid = [
+    '........gggg........',
+    '.......ogWWgo.......',
+    '......ogWwwWgo......',
+    '......ogWwwWgo......',
+    '.......oSwwSo.......',
+    '.......oSSdSo.......',
+    '......oSSSSSSo......',
+    '.....oSSddddSSo.....',
+    '...ooSSwwwwwwSSoo...',
+    '..oSSSWWWWWWWWSSSo..',
+    '.oSSSwwwwwwwwwwSSSo.',
+    '.oSSSdwwwwwwwwdSSSo.',
+    '..oSSSSSSSSSSSSSSo..',
+    '...ooSSSSSSSSSSoo...',
+    '....oSSddSSddSSo....',
+    '...oSSddddddddSSo...',
+    '...oSSSSSSSSSSSSo...',
+    '..oSSSddddddddSSSo..',
+    '..oooooooooooooooo..',
+  ];
+  drawGrid(ctx, grid, pal, 0, 2);
+  return c;
+}
+
+function buildTorch(frame: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(16, 20);
+  const pal = {
+    o: '#11131a',
+    i: '#475569',
+    I: '#1e293b',
+    f: '#f97316',
+    y: '#fde047',
+    w: '#fefce8',
+    r: '#dc2626',
+  };
+  const f0 = [
+    '.......yy.......',
+    '......ywwy......',
+    '.....rfwwfr.....',
+    '....rffyffrr....',
+    '.....rfyffr.....',
+    '....ooiIIioo....',
+    '...oiiiiiiii o..'.replace(' ', ''),
+    '....ooIIIIoo....',
+    '......oIIo......',
+    '......oIIo......',
+    '......oIIo......',
+    '.....oiIIio.....',
+    '.....oooooo.....',
+  ];
+  const f1 = [
+    '......yy........',
+    '.....ywwy.r.....',
+    '.....fwwfy......',
+    '....rffyfffr....',
+    '.....rfyffr.....',
+    '....ooiIIioo....',
+    '...oiiiiiiiio...',
+    '....ooIIIIoo....',
+    '......oIIo......',
+    '......oIIo......',
+    '......oIIo......',
+    '.....oiIIio.....',
+    '.....oooooo.....',
+  ];
+  const f2 = [
+    '........y.......',
+    '.....r.ywy......',
+    '.....rfwwfr.....',
+    '....rffyffrr....',
+    '.....rffffr.....',
+    '....ooiIIioo....',
+    '...oiiiiiiiio...',
+    '....ooIIIIoo....',
+    '......oIIo......',
+    '......oIIo......',
+    '......oIIo......',
+    '.....oiIIio.....',
+    '.....oooooo.....',
+  ];
+  const frames = [f0, f1, f2];
+  drawGrid(ctx, frames[frame % 3], pal, 0, 5);
+  return c;
+}
+
+function buildPortal(frame: number): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(28, 28);
+  const cx = 14;
+  const cy = 14;
+  for (let y = 0; y < 28; y++) {
+    for (let x = 0; x < 28; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 12.5) continue;
+      if (dist > 10.5) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (dist > 8.5) {
+        ctx.fillStyle = (Math.floor(Math.atan2(dy, dx) * 3 + frame) % 2 === 0) ? '#38bdf8' : '#0284c7';
+        ctx.fillRect(x, y, 1, 1);
+      } else if (dist > 5.0) {
+        ctx.fillStyle = (Math.floor(dist + frame * 0.5) % 2 === 0) ? '#7dd3fc' : '#0369a1';
+        ctx.fillRect(x, y, 1, 1);
+      } else {
+        ctx.fillStyle = frame % 2 === 0 ? '#e0f2fe' : '#bae6fd';
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  return c;
+}
+
+export function getSprites(): SpriteBank {
+  if (cachedBank) return cachedBank;
+
+  const compile = (grid: string[], pal: Record<string, string>) => {
+    const [c, ctx] = makeCanvas(grid[0].length, grid.length);
+    drawGrid(ctx, grid, pal);
+    return c;
+  };
+
+  const heroDown0 = compile(HERO_DOWN_0, HERO_PAL);
+  const heroDown1 = compile(HERO_DOWN_1, HERO_PAL);
+  const heroUp0 = compile(HERO_UP_0, HERO_PAL);
+  const heroUp1 = flipCanvasX(heroUp0);
+  const heroRight0 = compile(HERO_RIGHT_0, HERO_PAL);
+  const HERO_RIGHT_1 = [
+    '.....g.oooo.....',
+    '....goSSssso....',
+    '....oSSssssso...',
+    '....oSSooosso...',
+    '....oSSoevvso...',
+    '....oSSooooso...',
+    '...roogGGggo....',
+    '..rroSSggssSo...',
+    '..rroSSssSSSo...',
+    '..RroSdSSdSSo...',
+    '..RroSSSSSSSo...',
+    '...roSdo.oSSo...',
+    '....obbo..oSdo..',
+    '....oooo..obbo..',
+    '..........oooo..',
+  ];
+  const heroRight1 = compile(HERO_RIGHT_1, HERO_PAL);
+  const heroLeft0 = flipCanvasX(heroRight0);
+  const heroLeft1 = flipCanvasX(heroRight1);
+
+  const slime0 = compile(SLIME_0, SLIME_PAL);
+  const slime1 = compile(SLIME_1, SLIME_PAL);
+  const skele0 = compile(SKELE_0, SKELE_PAL);
+  const skele1 = flipCanvasX(skele0);
+  const bat0 = compile(BAT_0, BAT_PAL);
+  const bat1 = compile(BAT_1, BAT_PAL);
+  const mage0 = compile(MAGE_0, MAGE_PAL);
+  const mage1 = flipCanvasX(mage0);
+  const golem0 = compile(GOLEM_0, GOLEM_PAL);
+  const golem1 = flipCanvasX(golem0);
+  const vaelgor0 = compile(VAELGOR_0, VAELGOR_PAL);
+  const thornak0 = compile(THORNAK_0, THORNAK_PAL);
+  const ignis0 = compile(IGNIS_0, IGNIS_PAL);
+
+  const buildBiome = (b: BiomeId) => {
+    const p = BIOME_PALETTES[b];
+    return {
+      floor: [0, 1, 2, 3].map((v) => buildFloorTile(p, v)),
+      wallTop: buildWallTopTile(p),
+      wallFace: buildWallFaceTile(p),
+      pillar: buildPillarTile(p),
+      liquid: [0, 1, 2].map((f) => buildLiquidTile(p, f)),
+      gateClosed: buildGateTile(p, false),
+      gateOpen: buildGateTile(p, true),
+    };
+  };
+
+  cachedBank = {
+    hero: {
+      down: [heroDown0, heroDown1],
+      up: [heroUp0, heroUp1],
+      right: [heroRight0, heroRight1],
+      left: [heroLeft0, heroLeft1],
+    },
+    enemies: {
+      slime: [slime0, slime1],
+      skeleton: [skele0, skele1],
+      bat: [bat0, bat1],
+      mage: [mage0, mage1],
+      golem: [golem0, golem1],
+      boss_vaelgor: [vaelgor0, flipCanvasX(vaelgor0)],
+      boss_thornak: [thornak0, flipCanvasX(thornak0)],
+      boss_ignis: [ignis0, flipCanvasX(ignis0)],
+    },
+    tiles: {
+      crypt: buildBiome('crypt'),
+      catacombs: buildBiome('catacombs'),
+      citadel: buildBiome('citadel'),
+    },
+    props: {
+      pot: buildPot(false),
+      potBroken: buildPot(true),
+      chestClosed: buildChest(false, false),
+      chestOpen: buildChest(false, true),
+      chestGoldClosed: buildChest(true, false),
+      chestGoldOpen: buildChest(true, true),
+      shrine: buildShrine(),
+      torch: [buildTorch(0), buildTorch(1), buildTorch(2)],
+      portal: [buildPortal(0), buildPortal(1), buildPortal(2), buildPortal(3)],
+    },
+  };
+
+  return cachedBank;
+}
+
+// ==========================================
+// PIXEL ITEM ICONS (rendered to data URLs or canvases)
+// ==========================================
+const RARITY_COLOR: Record<Rarity, { main: string; hi: string; dark: string }> = {
+  common: { main: '#94a3b8', hi: '#e2e8f0', dark: '#475569' },
+  rare: { main: '#3b82f6', hi: '#93c5fd', dark: '#1e3a8a' },
+  epic: { main: '#a855f7', hi: '#e9d5ff', dark: '#581c87' },
+  legendary: { main: '#f59e0b', hi: '#fef08a', dark: '#92400e' },
+};
+
+const iconCache = new Map<string, string>();
+
+export function getItemIconDataUrl(item: EquipmentItem): string {
+  const key = `${item.slot}_${item.archetype ?? 'x'}_${item.rarity}_${item.element}`;
+  const existing = iconCache.get(key);
+  if (existing) return existing;
+
+  const [c, ctx] = makeCanvas(16, 16);
+  const rc = RARITY_COLOR[item.rarity];
+  const elemCol =
+    item.element === 'fire'
+      ? '#f97316'
+      : item.element === 'frost'
+        ? '#38bdf8'
+        : item.element === 'lightning'
+          ? '#fde047'
+          : item.element === 'vampire'
+            ? '#ef4444'
+            : rc.main;
+
+  const pal: Record<string, string> = {
+    o: '#0b0e15',
+    m: item.slot === 'weapon' && item.element !== 'none' ? elemCol : rc.main,
+    h: rc.hi,
+    d: rc.dark,
+    g: '#fbbf24',
+    w: '#78350f',
+    s: '#cbd5e1',
+  };
+
+  let grid: string[];
+  if (item.slot === 'weapon') {
+    if (item.archetype === 'axe') {
+      grid = [
+        '................',
+        '........oooo....',
+        '......oomhhmo...',
+        '.....oommhmddo..',
+        '....oommmdowoo..',
+        '....ooommwooo...',
+        '.....oodwo......',
+        '......owoo......',
+        '.....owoo.......',
+        '....owoo........',
+        '...owoo.........',
+        '..ogoo..........',
+        '..ooo...........',
+        '................',
+      ];
+    } else if (item.archetype === 'hammer') {
+      grid = [
+        '................',
+        '.......oooooo...',
+        '......omhhhhmo..',
+        '.....ommmmmmddo.',
+        '.....oommdddooo.',
+        '......ooowoo....',
+        '.......owoo.....',
+        '......owoo......',
+        '.....owoo.......',
+        '....owoo........',
+        '...owoo.........',
+        '..ogoo..........',
+        '..ooo...........',
+        '................',
+      ];
+    } else {
+      grid = [
+        '................',
+        '............ooo.',
+        '...........ohho.',
+        '..........ohmmo.',
+        '.........ohmmo..',
+        '........ohmmo...',
+        '.......ohmmo....',
+        '..oo..ohmmo.....',
+        '..ogoommmo......',
+        '...ogggoo.......',
+        '...owoggo.......',
+        '..owoo.oo.......',
+        '.ogoo...........',
+        '.ooo............',
+      ];
+    }
+  } else if (item.slot === 'armor') {
+    grid = [
+      '................',
+      '...ooo....ooo...',
+      '..omhhooooohmo..',
+      '.ommmmmmmmmmmmo.',
+      '.omdmmmmmmmmmdo.',
+      '.oommmhhhhmmmoo.',
+      '..oommmhhmmmoo..',
+      '...ommmmmmmmo...',
+      '...omdmmmmddo...',
+      '...omggggggmo...',
+      '...odmmmmmmdo...',
+      '...omdmmmmddo...',
+      '...oommddmmoo...',
+      '....oooooooo....',
+    ];
+  } else if (item.slot === 'ring') {
+    grid = [
+      '................',
+      '................',
+      '......oooo......',
+      '.....ohhhmo.....',
+      '....ommmmmmo....',
+      '....oodggdoo....',
+      '...ooodggdooo...',
+      '..oohg....ghoo..',
+      '..oggo....oggo..',
+      '..oggg....gggo..',
+      '...oggggggggo...',
+      '....ooodddoo....',
+      '.....oooooo.....',
+      '................',
+    ];
+  } else {
+    grid = [
+      '................',
+      '....oo....oo....',
+      '...oggo..oggo...',
+      '....oggoogg o...'.replace(' ', ''),
+      '.....oggggo.....',
+      '.....oohhoo.....',
+      '....ohmhhmmo....',
+      '...ommmmmmmmo...',
+      '...ommdggdmmo...',
+      '...ommdggdmmo...',
+      '....omddddmo....',
+      '.....ommmmo.....',
+      '......oooo......',
+      '................',
+    ];
+  }
+
+  drawGrid(ctx, grid, pal, 0, 1);
+  const url = c.toDataURL();
+  iconCache.set(key, url);
+  return url;
+}

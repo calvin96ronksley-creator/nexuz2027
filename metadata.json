@@ -1,0 +1,6 @@
+{
+  "name": "Nexuz2027",
+  "description": "Ein 2D-Retro-Pixel-Art-Action-RPG: Erkunde düstere Dungeons, bekämpfe Monster und Bosse, sammle Schätze und rüste mächtigen Loot aus.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

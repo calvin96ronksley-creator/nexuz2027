@@ -1,0 +1,386 @@
+export type GamePhase =
+  | 'TITLE'
+  | 'PLAYING'
+  | 'PAUSED'
+  | 'INVENTORY'
+  | 'SHRINE'
+  | 'GAME_OVER'
+  | 'VICTORY_FLOOR';
+
+export type Direction = 'down' | 'up' | 'left' | 'right';
+
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type EquipmentSlot = 'weapon' | 'armor' | 'ring' | 'amulet';
+
+export type WeaponElement = 'none' | 'fire' | 'frost' | 'lightning' | 'vampire';
+
+export type WeaponArchetype = 'sword' | 'axe' | 'blade' | 'hammer' | 'spear';
+
+export interface ItemStats {
+  attack: number;
+  defense: number;
+  maxHp: number;
+  critChance: number; // %
+  moveSpeed: number; // %
+  lifeSteal: number; // %
+}
+
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  slot: EquipmentSlot;
+  rarity: Rarity;
+  level: number;
+  value: number; // gold sell value
+  stats: ItemStats;
+  element: WeaponElement;
+  archetype?: WeaponArchetype;
+  iconSeed: number;
+  description: string;
+}
+
+export type GroundLootKind = 'equipment' | 'gold' | 'potion' | 'heart' | 'xp_gem';
+
+export interface GroundLoot {
+  id: string;
+  kind: GroundLootKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  amount?: number;
+  item?: EquipmentItem;
+  age: number;
+}
+
+export type TileKind = 'void' | 'floor' | 'floor_alt' | 'wall' | 'wall_top' | 'pillar' | 'water' | 'lava' | 'gate_closed' | 'gate_open' | 'portal';
+
+export type BiomeId = 'crypt' | 'catacombs' | 'citadel';
+
+export type RoomKind = 'start' | 'combat' | 'treasure' | 'shrine' | 'boss';
+
+export interface DungeonRoom {
+  id: number;
+  kind: RoomKind;
+  x: number; // tile coords
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  discovered: boolean;
+  cleared: boolean;
+  locked?: boolean;
+}
+
+export interface PropEntity {
+  id: string;
+  kind: 'torch' | 'pot' | 'chest' | 'chest_gold' | 'shrine' | 'portal';
+  x: number; // world px
+  y: number;
+  opened?: boolean;
+  broken?: boolean;
+  active?: boolean;
+  roomId: number;
+}
+
+export type EnemyKind = 'slime' | 'skeleton' | 'bat' | 'mage' | 'golem' | 'boss_vaelgor' | 'boss_thornak' | 'boss_ignis';
+
+export interface Enemy {
+  id: string;
+  kind: EnemyKind;
+  name: string;
+  isBoss: boolean;
+  roomId: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  attack: number;
+  defense: number;
+  speed: number;
+  xpReward: number;
+  goldReward: number;
+  facing: Direction;
+  state: 'idle' | 'chase' | 'windup' | 'attack' | 'recover' | 'dash';
+  stateTimer: number;
+  attackCooldown: number;
+  hitFlash: number;
+  slowTimer: number;
+  burnTimer: number;
+  burnTickTimer: number;
+  animTime: number;
+  phase: 1 | 2;
+  targetX: number;
+  targetY: number;
+  dashVx: number;
+  dashVy: number;
+  attackPattern: number;
+  summonUsed?: boolean;
+}
+
+export interface Projectile {
+  id: string;
+  fromPlayer: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  color: string;
+  coreColor: string;
+  life: number;
+  maxLife: number;
+  element: WeaponElement;
+  pierce?: number;
+}
+
+export interface HazardZone {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  damage: number;
+  timer: number; // countdown until detonation
+  duration: number;
+  detonated: boolean;
+  linger: number;
+  color: string;
+}
+
+export interface SlashEffect {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  arc: number;
+  timer: number;
+  duration: number;
+  color: string;
+  isSpin: boolean;
+  comboStep: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity: number;
+}
+
+export interface Afterimage {
+  x: number;
+  y: number;
+  dir: Direction;
+  life: number;
+  maxLife: number;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface Player {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  facing: Direction;
+  aimAngle: number;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  gold: number;
+  potions: number;
+  maxPotions: number;
+  baseAttack: number;
+  baseDefense: number;
+  baseMaxHp: number;
+  baseCrit: number;
+  attackCooldown: number;
+  comboStep: number;
+  comboResetTimer: number;
+  spinCooldown: number;
+  dashTimer: number;
+  dashCooldown: number;
+  dashVx: number;
+  dashVy: number;
+  invulnTimer: number;
+  hitFlash: number;
+  animTime: number;
+  isMoving: boolean;
+  equipment: Record<EquipmentSlot, EquipmentItem | null>;
+  inventory: EquipmentItem[];
+  potionBuffTimer: number;
+}
+
+export interface ComputedStats {
+  attack: number;
+  defense: number;
+  maxHp: number;
+  critChance: number;
+  moveSpeedMult: number;
+  lifeSteal: number;
+  weaponElement: WeaponElement;
+}
+
+export interface DungeonFloor {
+  floorNumber: number;
+  biome: BiomeId;
+  biomeName: string;
+  width: number; // tiles
+  height: number; // tiles
+  tiles: TileKind[][];
+  tileVariant: number[][];
+  rooms: DungeonRoom[];
+  props: PropEntity[];
+  enemies: Enemy[];
+  spawnX: number;
+  spawnY: number;
+  bossRoomId: number;
+  bossDefeated: boolean;
+  portalOpen: boolean;
+}
+
+export interface InteractPrompt {
+  label: string;
+  sublabel?: string;
+  color: string;
+  kind: 'loot' | 'chest' | 'shrine' | 'portal';
+}
+
+export interface ToastNotice {
+  id: number;
+  text: string;
+  subtext?: string;
+  rarity?: Rarity;
+  color: string;
+}
+
+export interface RunStats {
+  floorReached: number;
+  monstersDefeated: number;
+  bossesDefeated: number;
+  goldCollected: number;
+  lootFound: number;
+  chestsOpened: number;
+  bestFloor: number;
+  bestGold: number;
+  totalBossesEver: number;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  floorNumber: number;
+  biome: BiomeId;
+  biomeName: string;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  gold: number;
+  potions: number;
+  maxPotions: number;
+  enemiesRemainingInFloor: number;
+  stats: ComputedStats;
+  equipment: Record<EquipmentSlot, EquipmentItem | null>;
+  inventory: EquipmentItem[];
+  activeBoss: {
+    name: string;
+    hp: number;
+    maxHp: number;
+    phase: 1 | 2;
+  } | null;
+  interactPrompt: InteractPrompt | null;
+  toasts: ToastNotice[];
+  runStats: RunStats;
+  muted: boolean;
+  spinReadyRatio: number;
+  dashReadyRatio: number;
+  shrineUsedHeal: boolean;
+  shrineChestPrice: number;
+  shrineHealPrice: number;
+  shrineBoughtCount: number;
+  hasSavedRun: boolean;
+  savedFloor: number;
+  gamepadConnected: boolean;
+  gamepadName: string;
+}
+
+export const TILE_SIZE = 32; // world pixels per tile (rendered from crisp 16x16 sprites at 2x)
+export const MAX_INVENTORY_SIZE = 16;
+
+export const RARITY_META: Record<Rarity, { label: string; color: string; bg: string; border: string; symbol: string }> = {
+  common: {
+    label: 'Gewöhnlich',
+    color: '#cbd5e1',
+    bg: 'rgba(51, 65, 85, 0.55)',
+    border: '#64748b',
+    symbol: '◆',
+  },
+  rare: {
+    label: 'Selten',
+    color: '#60a5fa',
+    bg: 'rgba(30, 64, 175, 0.35)',
+    border: '#3b82f6',
+    symbol: '◈',
+  },
+  epic: {
+    label: 'Episch',
+    color: '#c084fc',
+    bg: 'rgba(88, 28, 135, 0.38)',
+    border: '#a855f7',
+    symbol: '✦',
+  },
+  legendary: {
+    label: 'Legendär',
+    color: '#fbbf24',
+    bg: 'rgba(146, 64, 14, 0.42)',
+    border: '#f59e0b',
+    symbol: '★',
+  },
+};
+
+export const SLOT_LABELS: Record<EquipmentSlot, string> = {
+  weapon: 'Waffe',
+  armor: 'Rüstung',
+  ring: 'Ring',
+  amulet: 'Amulett',
+};
+
+export const ELEMENT_LABELS: Record<WeaponElement, string> = {
+  none: '',
+  fire: 'Flamme',
+  frost: 'Frost',
+  lightning: 'Blitz',
+  vampire: 'Vampir',
+};
