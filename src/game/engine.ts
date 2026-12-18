@@ -4,13 +4,28 @@ import {
   compareItemScore,
   computePlayerStats,
   createStarterArmor,
+  createStarterConsumables,
+  createStarterRunesGems,
   createStarterWeapon,
+  generateConsumable,
   generateEquipment,
+  generateRuneGem,
   rarityRank,
 } from './loot';
+import {
+  createStarterAttributes,
+  createStarterQuests,
+  createStarterSkills,
+  SKILL_DEFS,
+} from './rpgData';
 import { BIOME_PALETTES, getSprites, type SpriteBank } from './sprites';
 import type {
   Afterimage,
+  AttributeKey,
+  BookTab,
+  BurningSlayEffect,
+  CharacterAttributes,
+  ConsumableItem,
   Direction,
   DungeonFloor,
   Enemy,
@@ -22,16 +37,27 @@ import type {
   HazardZone,
   HudSnapshot,
   InteractPrompt,
+  MeteorStrikeEffect,
   Particle,
   Player,
   Projectile,
   PropEntity,
+  QuestProgress,
   Rarity,
+  RuneGemItem,
   RunStats,
+  SkillId,
   SlashEffect,
   ToastNotice,
 } from './types';
-import { MAX_INVENTORY_SIZE, RARITY_META, TILE_SIZE } from './types';
+import {
+  MAX_CONSUMABLE_BAG_SIZE,
+  MAX_CONSUMABLE_STACK,
+  MAX_INVENTORY_SIZE,
+  MAX_RUNE_GEM_BAG_SIZE,
+  RARITY_META,
+  TILE_SIZE,
+} from './types';
 
 const SAVE_KEY = 'nexuz2027_save_v1';
 const RECORDS_KEY = 'nexuz2027_records_v1';
@@ -55,11 +81,21 @@ interface SavedRunData {
   baseCrit: number;
   equipment: Record<EquipmentSlot, EquipmentItem | null>;
   inventory: EquipmentItem[];
+  runeGemBag?: RuneGemItem[];
+  socketedRunes?: (RuneGemItem | null)[];
+  consumableBag?: ConsumableItem[];
   monstersDefeated: number;
   bossesDefeated: number;
   goldCollected: number;
   lootFound: number;
   chestsOpened: number;
+  heroName?: string;
+  attributes?: CharacterAttributes;
+  attributePoints?: number;
+  skillPoints?: number;
+  skills?: Record<SkillId, number>;
+  quests?: QuestProgress[];
+  burningSlayHits?: number;
 }
 
 function loadRecords(): RecordsData {
@@ -122,6 +158,12 @@ export class NexuzEngine {
   private projectiles: Projectile[] = [];
   private hazards: HazardZone[] = [];
   private slashes: SlashEffect[] = [];
+  private burningSlays: BurningSlayEffect[] = [];
+  private meteors: MeteorStrikeEffect[] = [];
+  private meteorAiming = false;
+  private meteorAimSource: 'gamepad' | 'keyboard' | null = null;
+  private meteorAimX = 0;
+  private meteorAimY = 0;
   private particles: Particle[] = [];
   private afterimages: Afterimage[] = [];
   private floatingTexts: FloatingText[] = [];
@@ -150,6 +192,7 @@ export class NexuzEngine {
   private gamepadIndex: number | null = null;
   private prevGamepadButtons: boolean[] = [];
   private usingGamepad = false;
+  private targetedEnemyId: string | null = null;
 
   private toasts: ToastNotice[] = [];
   private toastSeq = 1;
@@ -171,6 +214,8 @@ export class NexuzEngine {
   private shrineBoughtCount = 0;
   private floorClearBannerTimer = 0;
   private savedRunCache: SavedRunData | null = loadSavedRun();
+  private quests: QuestProgress[] = createStarterQuests();
+  private activeBookTab: BookTab = 'inventory';
 
   private handleResizeBound: () => void;
   private handleKeyDownBound: (e: KeyboardEvent) => void;
@@ -367,40 +412,67 @@ export class NexuzEngine {
       if (justPressed(0) || justPressed(1) || justPressed(9)) this.togglePause();
     } else if (this.phase === 'INVENTORY') {
       if (justPressed(1) || justPressed(8) || justPressed(9)) this.toggleInventory();
+      else if (justPressed(4)) this.cycleBookTab(-1);
+      else if (justPressed(5)) this.cycleBookTab(1);
     } else if (this.phase === 'SHRINE') {
       if (justPressed(0)) this.shrineHeal();
       else if (justPressed(2)) this.shrineBuyChest();
       else if (justPressed(1) || justPressed(9)) this.closeShrine();
     } else if (this.phase === 'PLAYING') {
       if (justPressed(9)) {
+        this.cancelMeteorAim();
         this.togglePause();
       } else if (justPressed(8)) {
+        this.cancelMeteorAim();
         this.toggleInventory();
       } else {
-        // Hold A (0) or RT (7) for fluid combo slashes
-        if (isPressed(0) || isPressed(7)) {
+        // L2 / LT (6): Hold to aim Meteor AoE with Joystick, release to cast!
+        if (justPressed(6)) {
           sound.unlock();
-          this.performAttack();
+          this.startMeteorAim('gamepad');
         }
-        // B (1) or LT (6) for Dash
-        if (justPressed(1) || justPressed(6)) {
-          sound.unlock();
-          this.performDash();
+        if (this.meteorAiming && this.meteorAimSource === 'gamepad') {
+          if (justPressed(1)) {
+            this.cancelMeteorAim();
+          } else if (!isPressed(6)) {
+            this.castMeteor(this.meteorAimX, this.meteorAimY);
+          }
+        } else {
+          // Hold A (0) or RT (7) for fluid combo slashes
+          if (isPressed(0) || isPressed(7)) {
+            sound.unlock();
+            this.performAttack();
+          }
+          // B (1) for Dash
+          if (justPressed(1)) {
+            sound.unlock();
+            this.performDash();
+          }
         }
         // X (2) for Interact (open chests, pick up loot, shrine, portal)
         if (justPressed(2)) {
           sound.unlock();
           this.performInteract();
         }
-        // Y (3) or RB (5) for Spin Attack
-        if (justPressed(3) || justPressed(5)) {
+        // Y (3) for Spin Attack
+        if (justPressed(3)) {
           sound.unlock();
           this.performSpinAttack();
+        }
+        // RB (5) for Burning Slay
+        if (justPressed(5)) {
+          sound.unlock();
+          this.performBurningSlay();
         }
         // LB (4) for Healing Potion
         if (justPressed(4)) {
           sound.unlock();
           this.usePotion();
+        }
+        // R3 (10) Right Stick Press to cycle locked target
+        if (justPressed(10)) {
+          sound.unlock();
+          this.cycleTarget();
         }
       }
     }
@@ -436,6 +508,8 @@ export class NexuzEngine {
       comboStep: 0,
       comboResetTimer: 0,
       spinCooldown: 0,
+      burningSlayCooldown: 0,
+      meteorCooldown: 0,
       dashTimer: 0,
       dashCooldown: 0,
       dashVx: 0,
@@ -451,11 +525,22 @@ export class NexuzEngine {
         amulet: null,
       },
       inventory: [],
+      runeGemBag: createStarterRunesGems(),
+      socketedRunes: [null, null, null, null],
+      consumableBag: createStarterConsumables(),
       potionBuffTimer: 0,
+      heroName: 'Aurelius',
+      attributes: createStarterAttributes(),
+      attributePoints: 2,
+      skillPoints: 1,
+      skills: createStarterSkills(),
+      burningSlayHits: 0,
     };
     const st = computePlayerStats(p);
     p.maxHp = st.maxHp;
     p.hp = st.maxHp;
+    p.maxStamina = st.maxStamina;
+    p.stamina = st.maxStamina;
     return p;
   }
 
@@ -482,9 +567,11 @@ export class NexuzEngine {
       totalBossesEver: this.records.totalBossesEver,
     };
     this.toasts = [];
+    this.quests = createStarterQuests();
+    this.activeBookTab = 'inventory';
     this.loadFloor(1, true);
     this.phase = 'PLAYING';
-    this.addToast('Ebene 1: Alte Gruft', 'WASD bewegen · Klick angreifen · E interagieren', undefined, '#fbbf24');
+    this.addToast('Ebene 1: Alte Gruft', 'WASD bewegen · Klick angreifen · C Bücher', undefined, '#fbbf24');
     this.emitHud();
   }
 
@@ -508,9 +595,22 @@ export class NexuzEngine {
     this.player.baseCrit = save.baseCrit;
     this.player.equipment = save.equipment;
     this.player.inventory = save.inventory;
+    this.player.runeGemBag = save.runeGemBag ?? createStarterRunesGems();
+    this.player.socketedRunes = save.socketedRunes && save.socketedRunes.length === 4 ? save.socketedRunes : [null, null, null, null];
+    this.player.consumableBag = save.consumableBag ?? createStarterConsumables();
+    this.player.heroName = save.heroName ?? 'Aurelius';
+    this.player.attributes = save.attributes ?? createStarterAttributes();
+    this.player.attributePoints = save.attributePoints ?? 2;
+    this.player.skillPoints = save.skillPoints ?? 1;
+    this.player.skills = { ...createStarterSkills(), ...(save.skills ?? {}) };
+    this.player.burningSlayHits = save.burningSlayHits ?? 0;
+    this.quests = save.quests && save.quests.length > 0 ? save.quests : createStarterQuests();
+
     const st = computePlayerStats(this.player);
     this.player.maxHp = st.maxHp;
     this.player.hp = st.maxHp;
+    this.player.maxStamina = st.maxStamina;
+    this.player.stamina = st.maxStamina;
 
     this.runStats = {
       floorReached: save.floorNumber,
@@ -545,11 +645,21 @@ export class NexuzEngine {
       baseCrit: this.player.baseCrit,
       equipment: this.player.equipment,
       inventory: this.player.inventory,
+      runeGemBag: this.player.runeGemBag,
+      socketedRunes: this.player.socketedRunes,
+      consumableBag: this.player.consumableBag,
       monstersDefeated: this.runStats.monstersDefeated,
       bossesDefeated: this.runStats.bossesDefeated,
       goldCollected: this.runStats.goldCollected,
       lootFound: this.runStats.lootFound,
       chestsOpened: this.runStats.chestsOpened,
+      heroName: this.player.heroName,
+      attributes: this.player.attributes,
+      attributePoints: this.player.attributePoints,
+      skillPoints: this.player.skillPoints,
+      skills: this.player.skills,
+      quests: this.quests,
+      burningSlayHits: this.player.burningSlayHits,
     };
     persistRun(data);
     this.savedRunCache = data;
@@ -560,6 +670,10 @@ export class NexuzEngine {
     this.projectiles = [];
     this.hazards = [];
     this.slashes = [];
+    this.burningSlays = [];
+    this.meteors = [];
+    this.meteorAiming = false;
+    this.meteorAimSource = null;
     this.particles = [];
     this.afterimages = [];
     this.floatingTexts = [];
@@ -569,6 +683,7 @@ export class NexuzEngine {
     this.shrineUsedHeal = false;
     this.shrineBoughtCount = 0;
     this.floorClearBannerTimer = 0;
+    this.targetedEnemyId = null;
 
     this.player.x = this.floor.spawnX;
     this.player.y = this.floor.spawnY;
@@ -579,6 +694,7 @@ export class NexuzEngine {
     this.camY = this.player.y;
 
     this.runStats.floorReached = Math.max(this.runStats.floorReached, floorNumber);
+    this.syncQuestProgress();
     if (updateBest) {
       if (floorNumber > this.records.bestFloor) {
         this.records.bestFloor = floorNumber;
@@ -614,14 +730,187 @@ export class NexuzEngine {
   }
 
   public toggleInventory(): void {
+    this.openBook('inventory');
+  }
+
+  public openBook(tab: BookTab): void {
     sound.unlock();
     if (this.phase === 'PLAYING') {
+      this.activeBookTab = tab;
       this.phase = 'INVENTORY';
       sound.uiClick();
     } else if (this.phase === 'INVENTORY') {
-      this.phase = 'PLAYING';
+      if (this.activeBookTab === tab) {
+        this.phase = 'PLAYING';
+      } else {
+        this.activeBookTab = tab;
+      }
       sound.uiClick();
     }
+    this.emitHud();
+  }
+
+  public setBookTab(tab: BookTab): void {
+    this.activeBookTab = tab;
+    sound.uiClick();
+    this.emitHud();
+  }
+
+  private cycleBookTab(delta: number): void {
+    const order: BookTab[] = ['character', 'skills', 'quests', 'inventory', 'party', 'guild', 'friends'];
+    const idx = order.indexOf(this.activeBookTab);
+    this.activeBookTab = order[(idx + delta + order.length) % order.length];
+    sound.uiClick();
+    this.emitHud();
+  }
+
+  public setHeroName(name: string): void {
+    const clean = name.trim().slice(0, 24);
+    if (!clean) return;
+    this.player.heroName = clean;
+    this.emitHud();
+  }
+
+  public upgradeAttribute(key: AttributeKey): void {
+    if (this.player.attributePoints <= 0) return;
+    this.player.attributePoints--;
+    this.player.attributes[key]++;
+    const st = computePlayerStats(this.player);
+    const hpDiff = st.maxHp - this.player.maxHp;
+    this.player.maxHp = st.maxHp;
+    if (hpDiff > 0) this.player.hp += hpDiff;
+    this.player.maxStamina = st.maxStamina;
+    this.player.stamina = Math.min(st.maxStamina, this.player.stamina + 6);
+    sound.equip();
+    this.emitHud();
+  }
+
+  public resetAttributes(): void {
+    const cost = 40;
+    if (this.player.gold < cost) {
+      this.addToast('Nicht genug Gold', `Zurücksetzen kostet ${cost} Gold`, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    const base = createStarterAttributes();
+    let refunded = 0;
+    (Object.keys(base) as AttributeKey[]).forEach((k) => {
+      refunded += Math.max(0, this.player.attributes[k] - base[k]);
+      this.player.attributes[k] = base[k];
+    });
+    if (refunded === 0) return;
+    this.player.gold -= cost;
+    this.player.attributePoints += refunded;
+    const st = computePlayerStats(this.player);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = Math.min(st.maxHp, this.player.hp);
+    this.player.maxStamina = st.maxStamina;
+    this.player.stamina = Math.min(st.maxStamina, this.player.stamina);
+    sound.potion();
+    this.addToast('Attribute zurückgesetzt', `+${refunded} Punkte erstattet`, undefined, '#38bdf8');
+    this.emitHud();
+  }
+
+  public upgradeSkill(skillId: SkillId): void {
+    const def = SKILL_DEFS.find((s) => s.id === skillId);
+    if (!def) return;
+    const current = this.player.skills[skillId] ?? 0;
+    if (this.player.skillPoints <= 0) return;
+    if (current >= def.maxRank) return;
+    if (this.player.level < def.unlockLevel) {
+      this.addToast(`Benötigt Level ${def.unlockLevel}`, undefined, undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    this.player.skillPoints--;
+    this.player.skills[skillId] = current + 1;
+    const st = computePlayerStats(this.player);
+    const hpDiff = st.maxHp - this.player.maxHp;
+    this.player.maxHp = st.maxHp;
+    if (hpDiff > 0) this.player.hp += hpDiff;
+    sound.levelUp();
+    this.addToast(`${def.name} → Stufe ${current + 1}`, def.bonusPerRank, 'rare', def.color);
+    this.emitHud();
+  }
+
+  private syncQuestProgress(): void {
+    for (const q of this.quests) {
+      if (q.claimed) continue;
+      if (q.kind === 'kills') q.progress = Math.min(q.target, this.runStats.monstersDefeated);
+      else if (q.kind === 'chests') q.progress = Math.min(q.target, this.runStats.chestsOpened);
+      else if (q.kind === 'burningSlay') q.progress = Math.min(q.target, this.player.burningSlayHits);
+      else if (q.kind === 'bosses') q.progress = Math.min(q.target, this.runStats.bossesDefeated);
+      else if (q.kind === 'gold') q.progress = Math.min(q.target, this.runStats.goldCollected);
+      else if (q.kind === 'floor') q.progress = Math.min(q.target, this.runStats.floorReached);
+    }
+  }
+
+  public claimQuest(questId: string): void {
+    this.syncQuestProgress();
+    const q = this.quests.find((item) => item.id === questId);
+    if (!q || q.claimed || q.progress < q.target) return;
+    q.claimed = true;
+
+    this.addGold(q.rewardGold, false);
+    this.grantXp(q.rewardXp);
+    if (q.rewardPotions) {
+      this.player.potions = Math.min(this.player.maxPotions, this.player.potions + q.rewardPotions);
+    }
+    if (q.rewardSkillPoints) {
+      this.player.skillPoints += q.rewardSkillPoints;
+    }
+    if (q.rewardAttrPoints) {
+      this.player.attributePoints += q.rewardAttrPoints;
+    }
+    if (q.rewardRarity) {
+      const rewardItem = generateEquipment(
+        this.floor.floorNumber,
+        undefined,
+        q.rewardRarity,
+        computePlayerStats(this.player).lootLuck + 0.15,
+      );
+      if (this.player.inventory.length < MAX_INVENTORY_SIZE) {
+        this.player.inventory.push(rewardItem);
+        this.runStats.lootFound++;
+      } else {
+        this.spawnEquipmentDrop(this.player.x, this.player.y + 18, rewardItem);
+      }
+    }
+
+    // Automatically add next escalated quest tier for endless RPG progression!
+    if (q.kind === 'kills' && q.target < 200) {
+      const nextT = Math.round(q.target * 2.2);
+      this.quests.push({
+        id: `q_kills_${nextT}`,
+        title: `Monsterjäger (${nextT})`,
+        description: `Besiege insgesamt ${nextT} Monster.`,
+        kind: 'kills',
+        target: nextT,
+        progress: Math.min(nextT, this.runStats.monstersDefeated),
+        claimed: false,
+        rewardGold: Math.round(q.rewardGold * 1.8),
+        rewardXp: Math.round(q.rewardXp * 1.7),
+        rewardAttrPoints: 1,
+      });
+    } else if (q.kind === 'bosses' && q.target < 20) {
+      const nextT = q.target + 1;
+      this.quests.push({
+        id: `q_boss_${nextT}`,
+        title: `Boss-Schlächter (${nextT})`,
+        description: `Besiege insgesamt ${nextT} Dungeon-Bosse.`,
+        kind: 'bosses',
+        target: nextT,
+        progress: Math.min(nextT, this.runStats.bossesDefeated),
+        claimed: false,
+        rewardGold: Math.round(q.rewardGold * 1.65),
+        rewardXp: Math.round(q.rewardXp * 1.6),
+        rewardRarity: nextT >= 3 ? 'legendary' : 'epic',
+        rewardSkillPoints: 1,
+      });
+    }
+
+    sound.chestOpen();
+    this.addToast(`Quest abgeschlossen!`, `${q.title} · +${q.rewardGold}g · +${q.rewardXp} XP`, 'legendary', '#fbbf24');
     this.emitHud();
   }
 
@@ -722,6 +1011,181 @@ export class NexuzEngine {
     this.emitHud();
   }
 
+  private addRuneGemToBag(item: RuneGemItem): boolean {
+    if (this.player.runeGemBag.length >= MAX_RUNE_GEM_BAG_SIZE) return false;
+    this.player.runeGemBag.push(item);
+    return true;
+  }
+
+  private addConsumableToBag(item: ConsumableItem): boolean {
+    const existing = this.player.consumableBag.find(
+      (c) => c.effect === item.effect && c.quantity < MAX_CONSUMABLE_STACK,
+    );
+    if (existing) {
+      const canAdd = Math.min(item.quantity, MAX_CONSUMABLE_STACK - existing.quantity);
+      existing.quantity += canAdd;
+      const rem = item.quantity - canAdd;
+      if (rem <= 0) return true;
+      if (this.player.consumableBag.length >= MAX_CONSUMABLE_BAG_SIZE) return true;
+      this.player.consumableBag.push({ ...item, quantity: rem });
+      return true;
+    }
+    if (this.player.consumableBag.length >= MAX_CONSUMABLE_BAG_SIZE) return false;
+    this.player.consumableBag.push({ ...item });
+    return true;
+  }
+
+  public socketRuneGem(itemId: string): void {
+    const idx = this.player.runeGemBag.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.player.runeGemBag[idx];
+    const allowedSlots = item.kind === 'rune' ? [0, 1] : [2, 3];
+    let targetSlot = allowedSlots.find((s) => this.player.socketedRunes[s] === null);
+    if (targetSlot === undefined) targetSlot = allowedSlots[0];
+
+    const prev = this.player.socketedRunes[targetSlot];
+    this.player.socketedRunes[targetSlot] = item;
+    if (prev) {
+      this.player.runeGemBag[idx] = prev;
+    } else {
+      this.player.runeGemBag.splice(idx, 1);
+    }
+
+    const st = computePlayerStats(this.player);
+    const ratio = this.player.hp / Math.max(1, this.player.maxHp);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = Math.min(st.maxHp, Math.max(1, Math.round(st.maxHp * ratio)));
+    sound.equip();
+    this.addToast(`Eingesetzt: ${item.name}`, RARITY_META[item.rarity].label, item.rarity, item.color);
+    this.emitHud();
+  }
+
+  public unsocketRuneGem(slotIdx: number): void {
+    if (slotIdx < 0 || slotIdx >= 4) return;
+    const item = this.player.socketedRunes[slotIdx];
+    if (!item) return;
+    if (this.player.runeGemBag.length >= MAX_RUNE_GEM_BAG_SIZE) {
+      this.addToast('Beutel voll!', 'Runen & Edelsteine (24/24)', undefined, '#f87171');
+      this.emitHud();
+      return;
+    }
+    this.player.socketedRunes[slotIdx] = null;
+    this.player.runeGemBag.push(item);
+    const st = computePlayerStats(this.player);
+    this.player.maxHp = st.maxHp;
+    this.player.hp = Math.min(st.maxHp, this.player.hp);
+    sound.uiClick();
+    this.emitHud();
+  }
+
+  public sellRuneGem(itemId: string): void {
+    const idx = this.player.runeGemBag.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.player.runeGemBag[idx];
+    this.player.runeGemBag.splice(idx, 1);
+    this.addGold(item.value, false);
+    sound.sell();
+    this.addToast(`Verkauft: +${item.value} Gold`, item.name, undefined, '#fbbf24');
+    this.emitHud();
+  }
+
+  public sortRuneGemBag(): void {
+    this.player.runeGemBag.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'rune' ? -1 : 1;
+      const r = rarityRank(b.rarity) - rarityRank(a.rarity);
+      if (r !== 0) return r;
+      return b.value - a.value;
+    });
+    sound.uiClick();
+    this.emitHud();
+  }
+
+  public useConsumable(itemId: string): void {
+    const idx = this.player.consumableBag.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.player.consumableBag[idx];
+    const p = this.player;
+    const st = computePlayerStats(p);
+
+    if (item.effect === 'heal_small') {
+      const heal = Math.round(p.maxHp * 0.45 * st.potionMult);
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      sound.potion();
+      this.spawnFloatingText(p.x, p.y - 18, `+${heal} LP`, '#4ade80', 1.1);
+      this.addToast(item.name, `+${heal} Lebenspunkte`, undefined, '#4ade80');
+    } else if (item.effect === 'heal_large') {
+      p.hp = p.maxHp;
+      sound.potion();
+      this.spawnFloatingText(p.x, p.y - 18, 'VOLL GEHEILT', '#4ade80', 1.2);
+      this.addToast(item.name, 'Lebenspunkte vollständig geheilt', 'rare', '#4ade80');
+    } else if (item.effect === 'power_elixir') {
+      p.potionBuffTimer = Math.max(p.potionBuffTimer, 25);
+      sound.potion();
+      this.addToast(item.name, '+25% Angriff für 25 Sekunden!', 'rare', '#fb923c');
+    } else if (item.effect === 'stamina_elixir') {
+      p.stamina = p.maxStamina;
+      p.spinCooldown = 0;
+      p.burningSlayCooldown = 0;
+      p.meteorCooldown = 0;
+      p.dashCooldown = 0;
+      sound.potion();
+      this.addToast(item.name, 'Ausdauer voll & Abklingzeiten bereit', undefined, '#38bdf8');
+    } else if (item.effect === 'xp_scroll') {
+      const xpGain = Math.round(45 + this.floor.floorNumber * 28);
+      this.grantXp(xpGain);
+      sound.levelUp();
+      this.addToast(item.name, `+${xpGain} Erfahrungspunkte`, 'rare', '#60a5fa');
+    } else if (item.effect === 'shield_scroll') {
+      p.invulnTimer = Math.max(p.invulnTimer, 5);
+      const heal = Math.round(p.maxHp * 0.25 * st.potionMult);
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      sound.potion();
+      this.addToast(item.name, `5s Schutzschild · +${heal} LP`, 'epic', '#c084fc');
+    } else if (item.effect === 'gold_scroll') {
+      const g = 45 + this.floor.floorNumber * 25;
+      this.addGold(g, false);
+      sound.coin();
+      this.addToast(item.name, `+${Math.round(g * st.goldMult)} Gold erhalten`, 'rare', '#fbbf24');
+    } else if (item.effect === 'luck_scroll') {
+      p.attributePoints += 1;
+      const heal = Math.round(p.maxHp * 0.25);
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      sound.levelUp();
+      this.addToast(item.name, '+1 Attributpunkt erhalten!', 'legendary', '#fde047');
+    }
+
+    item.quantity--;
+    if (item.quantity <= 0) {
+      this.player.consumableBag.splice(idx, 1);
+    }
+    this.emitHud();
+  }
+
+  public sellConsumable(itemId: string): void {
+    const idx = this.player.consumableBag.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.player.consumableBag[idx];
+    item.quantity--;
+    if (item.quantity <= 0) {
+      this.player.consumableBag.splice(idx, 1);
+    }
+    this.addGold(item.value, false);
+    sound.sell();
+    this.addToast(`Verkauft: +${item.value} Gold`, item.name, undefined, '#fbbf24');
+    this.emitHud();
+  }
+
+  public sortConsumableBag(): void {
+    this.player.consumableBag.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'potion' ? -1 : 1;
+      const r = rarityRank(b.rarity) - rarityRank(a.rarity);
+      if (r !== 0) return r;
+      return a.name.localeCompare(b.name);
+    });
+    sound.uiClick();
+    this.emitHud();
+  }
+
   public usePotion(): void {
     if (this.phase !== 'PLAYING') return;
     if (this.player.potions <= 0) {
@@ -733,7 +1197,8 @@ export class NexuzEngine {
       return;
     }
     this.player.potions--;
-    const heal = Math.round(this.player.maxHp * 0.55);
+    const st = computePlayerStats(this.player);
+    const heal = Math.round(this.player.maxHp * 0.55 * st.potionMult);
     this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
     sound.potion();
     this.spawnFloatingText(this.player.x, this.player.y - 18, `+${heal} LP`, '#4ade80', 1.15);
@@ -762,6 +1227,27 @@ export class NexuzEngine {
     if (this.phase !== 'PLAYING') return;
     sound.unlock();
     this.performSpinAttack();
+  }
+
+  public triggerBurningSlay(): void {
+    if (this.phase !== 'PLAYING') return;
+    sound.unlock();
+    this.performBurningSlay();
+  }
+
+  public triggerMeteor(): void {
+    if (this.phase !== 'PLAYING') return;
+    sound.unlock();
+    const p = this.player;
+    const maxRange = this.getMeteorMaxRange();
+    const target = this.getTargetedEnemy();
+    let tx = p.x + Math.cos(p.aimAngle) * Math.min(95, maxRange);
+    let ty = p.y + Math.sin(p.aimAngle) * Math.min(95, maxRange);
+    if (target && Math.hypot(target.x - p.x, target.y - p.y) <= maxRange) {
+      tx = target.x;
+      ty = target.y;
+    }
+    this.castMeteor(tx, ty);
   }
 
   public triggerDash(): void {
@@ -803,6 +1289,11 @@ export class NexuzEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    const tgt = e.target as HTMLElement | null;
+    if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT')) {
+      return;
+    }
+
     const code = e.code;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(code)) {
       e.preventDefault();
@@ -819,9 +1310,27 @@ export class NexuzEngine {
       return;
     }
     if (code === 'KeyI' || code === 'Tab') {
-      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') {
-        this.toggleInventory();
-      }
+      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('inventory');
+      return;
+    }
+    if (code === 'KeyC') {
+      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('character');
+      return;
+    }
+    if (code === 'KeyU') {
+      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('skills');
+      return;
+    }
+    if (code === 'KeyV') {
+      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('quests');
+      return;
+    }
+    if (code === 'KeyG') {
+      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('guild');
+      return;
+    }
+    if (code === 'KeyO') {
+      if (this.phase === 'PLAYING' || this.phase === 'INVENTORY') this.openBook('friends');
       return;
     }
 
@@ -830,13 +1339,19 @@ export class NexuzEngine {
     sound.unlock();
     if (code === 'Space' || code === 'KeyJ') this.performAttack();
     if (code === 'KeyK') this.performSpinAttack();
+    if (code === 'KeyF') this.performBurningSlay();
+    if (code === 'KeyR' && !e.repeat) this.startMeteorAim('keyboard');
     if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyL') this.performDash();
     if (code === 'KeyQ' || code === 'KeyH') this.usePotion();
     if (code === 'KeyE') this.performInteract();
+    if (code === 'KeyT') this.cycleTarget();
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
+    if (e.code === 'KeyR' && this.meteorAiming && this.meteorAimSource === 'keyboard') {
+      this.castMeteor(this.meteorAimX, this.meteorAimY);
+    }
   }
 
   private handleMouseMove(e: MouseEvent): void {
@@ -850,6 +1365,29 @@ export class NexuzEngine {
   private handleMouseDown(e: MouseEvent): void {
     if (this.phase !== 'PLAYING') return;
     sound.unlock();
+    const rect = this.canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const worldMx = this.camX + (mx - this.viewW / 2) / this.zoom;
+    const worldMy = this.camY + (my - this.viewH / 2) / this.zoom;
+
+    // Directly clicking near an enemy selects it as the locked-on target
+    if (e.button === 0 || e.button === 2) {
+      let best: Enemy | null = null;
+      let bestDist = Infinity;
+      for (const en of this.floor.enemies) {
+        const d = Math.hypot(en.x - worldMx, en.y - worldMy);
+        const pickRadius = en.isBoss ? en.radius + 26 : en.radius + 20;
+        if (d <= pickRadius && d < bestDist) {
+          best = en;
+          bestDist = d;
+        }
+      }
+      if (best) {
+        this.targetedEnemyId = best.id;
+      }
+    }
+
     if (e.button === 0) {
       this.mouseDownLeft = true;
       this.performAttack();
@@ -905,11 +1443,14 @@ export class NexuzEngine {
     p.comboResetTimer = Math.max(0, p.comboResetTimer - dt);
     if (p.comboResetTimer <= 0) p.comboStep = 0;
     p.spinCooldown = Math.max(0, p.spinCooldown - dt);
+    p.burningSlayCooldown = Math.max(0, p.burningSlayCooldown - dt);
+    p.meteorCooldown = Math.max(0, p.meteorCooldown - dt);
     p.dashCooldown = Math.max(0, p.dashCooldown - dt);
     p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     p.hitFlash = Math.max(0, p.hitFlash - dt);
     p.potionBuffTimer = Math.max(0, p.potionBuffTimer - dt);
-    p.stamina = Math.min(p.maxStamina, p.stamina + 26 * dt);
+    p.maxStamina = stats.maxStamina;
+    p.stamina = Math.min(p.maxStamina, p.stamina + stats.staminaRegen * dt);
     if (this.floorClearBannerTimer > 0) this.floorClearBannerTimer -= dt;
 
     // Input vector (keyboard + touch + Xbox/gamepad analog stick)
@@ -925,15 +1466,61 @@ export class NexuzEngine {
       iy /= len;
     }
 
-    // Aim direction (right stick overrides mouse; otherwise mouse or movement dir)
-    if (Math.hypot(this.gamepadAimX, this.gamepadAimY) > 0.24) {
-      p.aimAngle = Math.atan2(this.gamepadAimY, this.gamepadAimX);
-    } else if (this.hasMouseMoved) {
-      const worldMx = this.camX + (this.mouseX - this.viewW / 2) / this.zoom;
-      const worldMy = this.camY + (this.mouseY - this.viewH / 2) / this.zoom;
-      p.aimAngle = Math.atan2(worldMy - p.y, worldMx - p.x);
-    } else if (len > 0.1) {
-      p.aimAngle = Math.atan2(iy, ix);
+    // Meteor Hold-to-Aim Targeting Mode (Joystick / WASD / Mouse)
+    if (this.meteorAiming) {
+      const maxRange = this.getMeteorMaxRange();
+      const aimSpeed = 240;
+      if (this.meteorAimSource === 'gamepad') {
+        const useRight = Math.hypot(this.gamepadAimX, this.gamepadAimY) > 0.24;
+        const ax = useRight ? this.gamepadAimX : this.gamepadMoveX;
+        const ay = useRight ? this.gamepadAimY : this.gamepadMoveY;
+        const alen = Math.hypot(ax, ay);
+        if (alen > 0.16) {
+          this.meteorAimX += (ax / Math.max(1, alen)) * aimSpeed * dt;
+          this.meteorAimY += (ay / Math.max(1, alen)) * aimSpeed * dt;
+        }
+      } else {
+        if (len > 0.08) {
+          this.meteorAimX += ix * aimSpeed * dt;
+          this.meteorAimY += iy * aimSpeed * dt;
+        } else if (this.hasMouseMoved) {
+          this.meteorAimX = this.camX + (this.mouseX - this.viewW / 2) / this.zoom;
+          this.meteorAimY = this.camY + (this.mouseY - this.viewH / 2) / this.zoom;
+        }
+      }
+      const dx = this.meteorAimX - p.x;
+      const dy = this.meteorAimY - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRange) {
+        this.meteorAimX = p.x + (dx / dist) * maxRange;
+        this.meteorAimY = p.y + (dy / dist) * maxRange;
+      }
+      p.aimAngle = Math.atan2(this.meteorAimY - p.y, this.meteorAimX - p.x);
+      if (Math.abs(Math.cos(p.aimAngle)) > Math.abs(Math.sin(p.aimAngle))) {
+        p.facing = Math.cos(p.aimAngle) > 0 ? 'right' : 'left';
+      } else {
+        p.facing = Math.sin(p.aimAngle) > 0 ? 'down' : 'up';
+      }
+      ix = 0;
+      iy = 0;
+    }
+
+    // Keep locked-on target valid and aim smoothly at it during combat
+    const lockedTarget = this.getTargetedEnemy();
+
+    // Aim direction (locked target within combat range, right stick, mouse, or movement dir)
+    if (!this.meteorAiming) {
+      if (Math.hypot(this.gamepadAimX, this.gamepadAimY) > 0.24) {
+        p.aimAngle = Math.atan2(this.gamepadAimY, this.gamepadAimX);
+      } else if (lockedTarget && Math.hypot(lockedTarget.x - p.x, lockedTarget.y - p.y) <= 260) {
+        p.aimAngle = Math.atan2(lockedTarget.y - p.y, lockedTarget.x - p.x);
+      } else if (this.hasMouseMoved) {
+        const worldMx = this.camX + (this.mouseX - this.viewW / 2) / this.zoom;
+        const worldMy = this.camY + (this.mouseY - this.viewH / 2) / this.zoom;
+        p.aimAngle = Math.atan2(worldMy - p.y, worldMx - p.x);
+      } else if (len > 0.1) {
+        p.aimAngle = Math.atan2(iy, ix);
+      }
     }
 
     // Movement or Dash
@@ -949,7 +1536,7 @@ export class NexuzEngine {
           maxLife: 0.18,
         });
       }
-    } else {
+    } else if (!this.meteorAiming) {
       const moveSpeed = 148 * stats.moveSpeedMult;
       p.vx = ix * moveSpeed;
       p.vy = iy * moveSpeed;
@@ -962,10 +1549,14 @@ export class NexuzEngine {
         }
         this.moveEntity(p, p.vx * dt, p.vy * dt);
       }
+    } else {
+      p.vx = 0;
+      p.vy = 0;
+      p.isMoving = false;
     }
 
     // Hold left click to keep slashing smoothly
-    if (this.mouseDownLeft && p.attackCooldown <= 0) {
+    if (!this.meteorAiming && this.mouseDownLeft && p.attackCooldown <= 0) {
       this.performAttack();
     }
 
@@ -1037,6 +1628,37 @@ export class NexuzEngine {
     }
   }
 
+  private getTargetedEnemy(): Enemy | null {
+    if (!this.targetedEnemyId) return null;
+    const found = this.floor.enemies.find((e) => e.id === this.targetedEnemyId);
+    if (!found) {
+      this.targetedEnemyId = null;
+      return null;
+    }
+    const dist = Math.hypot(found.x - this.player.x, found.y - this.player.y);
+    if (dist > 400) {
+      this.targetedEnemyId = null;
+      return null;
+    }
+    return found;
+  }
+
+  private cycleTarget(): void {
+    const p = this.player;
+    const candidates = this.floor.enemies
+      .map((e) => ({ e, d: Math.hypot(e.x - p.x, e.y - p.y) }))
+      .filter((x) => x.d <= 320)
+      .sort((a, b) => a.d - b.d);
+    if (candidates.length === 0) {
+      this.targetedEnemyId = null;
+      return;
+    }
+    const curIdx = candidates.findIndex((x) => x.e.id === this.targetedEnemyId);
+    const next = candidates[(curIdx + 1) % candidates.length].e;
+    this.targetedEnemyId = next.id;
+    sound.uiClick();
+  }
+
   private performAttack(): void {
     const p = this.player;
     if (p.attackCooldown > 0 || p.dashTimer > 0) return;
@@ -1047,9 +1669,31 @@ export class NexuzEngine {
     p.comboResetTimer = 0.65;
     p.attackCooldown = step === 2 ? 0.34 : 0.23;
 
-    // Slight forward lunge
-    const angle = p.aimAngle;
-    this.moveEntity(p, Math.cos(angle) * 5, Math.sin(angle) * 5);
+    const comboLvl = p.skills?.combo ?? 1;
+    const reach = (step === 2 ? 52 : 42) + (comboLvl - 1) * 3;
+    const arc = step === 2 ? Math.PI * 0.98 : Math.PI * 0.75;
+
+    // Auto-aim & micro-lunge directly toward locked-on target for reliable strikes
+    const target = this.getTargetedEnemy();
+    let angle = p.aimAngle;
+    if (target) {
+      const tdx = target.x - p.x;
+      const tdy = target.y - p.y;
+      const tdist = Math.hypot(tdx, tdy);
+      if (tdist <= 145) {
+        angle = Math.atan2(tdy, tdx);
+        p.aimAngle = angle;
+        const stopDist = p.radius + target.radius + 6;
+        if (tdist > stopDist) {
+          const lunge = Math.min(26, tdist - stopDist);
+          this.moveEntity(p, Math.cos(angle) * lunge, Math.sin(angle) * lunge);
+        }
+      } else {
+        this.moveEntity(p, Math.cos(angle) * 5, Math.sin(angle) * 5);
+      }
+    } else {
+      this.moveEntity(p, Math.cos(angle) * 5, Math.sin(angle) * 5);
+    }
 
     if (Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))) {
       p.facing = Math.cos(angle) > 0 ? 'right' : 'left';
@@ -1068,8 +1712,6 @@ export class NexuzEngine {
               ? '#f43f5e'
               : '#fde68a';
 
-    const reach = step === 2 ? 52 : 42;
-    const arc = step === 2 ? Math.PI * 0.98 : Math.PI * 0.75;
     this.slashes.push({
       x: p.x,
       y: p.y,
@@ -1084,22 +1726,26 @@ export class NexuzEngine {
     });
 
     sound.slash(step);
-    this.checkMeleeHits(angle, reach, arc * 0.56, step === 2 ? 1.38 : 1.0, stats.weaponElement);
+    const dmgScale = (step === 2 ? 1.38 : 1.0) * (1 + (comboLvl - 1) * 0.14);
+    this.checkMeleeHits(angle, reach, arc * 0.56, dmgScale, stats.weaponElement);
   }
 
   private performSpinAttack(): void {
     const p = this.player;
+    const spinLvl = p.skills?.spin ?? 1;
+    const spinCd = Math.max(1.1, 2.4 - (spinLvl - 1) * 0.25);
     if (p.spinCooldown > 0 || p.stamina < 38) return;
     p.stamina -= 38;
-    p.spinCooldown = 2.4;
+    p.spinCooldown = spinCd;
     p.attackCooldown = 0.32;
     const stats = computePlayerStats(p);
+    const spinRadius = 58 + (spinLvl - 1) * 4;
 
     this.slashes.push({
       x: p.x,
       y: p.y,
       angle: 0,
-      radius: 58,
+      radius: spinRadius,
       arc: Math.PI * 2,
       timer: 0.28,
       duration: 0.28,
@@ -1115,23 +1761,336 @@ export class NexuzEngine {
     this.projectiles = this.projectiles.filter((proj) => {
       if (proj.fromPlayer) return true;
       const d = Math.hypot(proj.x - p.x, proj.y - p.y);
-      if (d <= 62) {
+      if (d <= spinRadius + 4) {
         this.burstParticles(proj.x, proj.y, '#fde68a', 4, 50);
         return false;
       }
       return true;
     });
 
-    this.checkMeleeHits(0, 62, Math.PI, 1.55, stats.weaponElement);
+    const spinDmgMult = 1.55 * (1 + (spinLvl - 1) * 0.18) * stats.skillPowerMult;
+    this.checkMeleeHits(0, spinRadius + 4, Math.PI, spinDmgMult, stats.weaponElement);
+  }
+
+  private performBurningSlay(): void {
+    const p = this.player;
+    const bsLvl = p.skills?.burningSlay ?? 1;
+    const bsCd = Math.max(1.8, 3.6 - (bsLvl - 1) * 0.35);
+    if (p.burningSlayCooldown > 0 || p.stamina < 32 || p.dashTimer > 0) return;
+
+    p.stamina -= 32;
+    p.burningSlayCooldown = bsCd;
+    p.attackCooldown = 0.44;
+    p.invulnTimer = Math.max(p.invulnTimer, 0.25);
+
+    // Lock directly onto targeted enemy if in range
+    const target = this.getTargetedEnemy();
+    let angle = p.aimAngle;
+    if (target) {
+      const tdx = target.x - p.x;
+      const tdy = target.y - p.y;
+      const tdist = Math.hypot(tdx, tdy);
+      if (tdist <= 165) {
+        angle = Math.atan2(tdy, tdx);
+        p.aimAngle = angle;
+      }
+    }
+
+    if (Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))) {
+      p.facing = Math.cos(angle) > 0 ? 'right' : 'left';
+    } else {
+      p.facing = Math.sin(angle) > 0 ? 'down' : 'up';
+    }
+
+    sound.burningSlayCharge();
+    this.rumble(0.28, 0.15, 110);
+
+    this.burningSlays.push({
+      x: p.x,
+      y: p.y,
+      angle,
+      timer: 0.52,
+      duration: 0.52,
+      hitDone: false,
+      trail: [],
+    });
+
+    this.spawnFloatingText(p.x, p.y - 34, 'BURNING SLAY', '#fb923c', 0.92);
+  }
+
+  private getMeteorMaxCooldown(): number {
+    const mLvl = this.player.skills?.meteor ?? 1;
+    return Math.max(3.4, 6.5 - (mLvl - 1) * 0.6);
+  }
+
+  private getMeteorRadius(): number {
+    const mLvl = this.player.skills?.meteor ?? 1;
+    return 68 + (mLvl - 1) * 8;
+  }
+
+  private getMeteorMaxRange(): number {
+    const mLvl = this.player.skills?.meteor ?? 1;
+    return 135 + (mLvl - 1) * 40;
+  }
+
+  private startMeteorAim(source: 'gamepad' | 'keyboard'): void {
+    const p = this.player;
+    if (p.meteorCooldown > 0) {
+      this.spawnFloatingText(p.x, p.y - 26, 'Meteor lädt...', '#f87171', 0.85);
+      return;
+    }
+    if (p.stamina < 36) {
+      this.spawnFloatingText(p.x, p.y - 26, 'Zu wenig Ausdauer', '#94a3b8', 0.85);
+      return;
+    }
+    if (this.meteorAiming) return;
+    this.meteorAiming = true;
+    this.meteorAimSource = source;
+
+    const maxRange = this.getMeteorMaxRange();
+    const target = this.getTargetedEnemy();
+    if (target && Math.hypot(target.x - p.x, target.y - p.y) <= maxRange) {
+      this.meteorAimX = target.x;
+      this.meteorAimY = target.y;
+    } else if (source === 'keyboard' && this.hasMouseMoved) {
+      const wx = this.camX + (this.mouseX - this.viewW / 2) / this.zoom;
+      const wy = this.camY + (this.mouseY - this.viewH / 2) / this.zoom;
+      const d = Math.hypot(wx - p.x, wy - p.y);
+      const clamp = Math.min(maxRange, d);
+      const ang = Math.atan2(wy - p.y, wx - p.x);
+      this.meteorAimX = p.x + Math.cos(ang) * clamp;
+      this.meteorAimY = p.y + Math.sin(ang) * clamp;
+    } else {
+      const initial = Math.min(95, maxRange * 0.75);
+      this.meteorAimX = p.x + Math.cos(p.aimAngle) * initial;
+      this.meteorAimY = p.y + Math.sin(p.aimAngle) * initial;
+    }
+    sound.uiClick();
+    this.emitHud();
+  }
+
+  private cancelMeteorAim(): void {
+    if (!this.meteorAiming) return;
+    this.meteorAiming = false;
+    this.meteorAimSource = null;
+    this.emitHud();
+  }
+
+  private castMeteor(targetX: number, targetY: number): void {
+    const p = this.player;
+    this.meteorAiming = false;
+    this.meteorAimSource = null;
+
+    if (p.meteorCooldown > 0 || p.stamina < 36) {
+      this.emitHud();
+      return;
+    }
+    p.stamina -= 36;
+    p.meteorCooldown = this.getMeteorMaxCooldown();
+    const radius = this.getMeteorRadius();
+    const maxRange = this.getMeteorMaxRange();
+
+    // Clamp to skill-level-scaled cast range
+    const dx = targetX - p.x;
+    const dy = targetY - p.y;
+    const dist = Math.hypot(dx, dy);
+    const fx = dist > maxRange ? p.x + (dx / dist) * maxRange : targetX;
+    const fy = dist > maxRange ? p.y + (dy / dist) * maxRange : targetY;
+
+    sound.meteorWhoosh();
+    this.rumble(0.22, 0.14, 140);
+    this.spawnFloatingText(p.x, p.y - 32, 'METEOR!', '#ef4444', 1.05);
+
+    this.meteors.push({
+      targetX: fx,
+      targetY: fy,
+      startX: fx - 140,
+      startY: fy - 240,
+      radius,
+      timer: 0.55,
+      fallDuration: 0.55,
+      craterDuration: 2.6,
+      impactDone: false,
+    });
+    this.emitHud();
+  }
+
+  private executeMeteorImpact(m: MeteorStrikeEffect): void {
+    const p = this.player;
+    const stats = computePlayerStats(p);
+    const mLvl = p.skills?.meteor ?? 1;
+
+    sound.meteorImpact();
+    this.addShake(0.45, 9);
+    this.hitstop = 0.055;
+    this.rumble(0.95, 0.75, 280);
+
+    // Massive fire & ember blast particles
+    this.burstParticles(m.targetX, m.targetY, '#fef08a', 22, 165);
+    this.burstParticles(m.targetX, m.targetY, '#f97316', 32, 190);
+    this.burstParticles(m.targetX, m.targetY, '#dc2626', 24, 145);
+
+    // Break destructible pots inside AoE blast
+    for (const pr of this.floor.props) {
+      if (pr.kind === 'pot' && !pr.broken && Math.hypot(pr.x - m.targetX, pr.y - m.targetY) <= m.radius) {
+        pr.broken = true;
+        sound.potBreak();
+        this.burstParticles(pr.x, pr.y, '#d97706', 6, 55);
+        if (Math.random() < 0.35) this.spawnGoldDrop(pr.x, pr.y, 4 + this.floor.floorNumber * 2);
+      }
+    }
+
+    // Mass AoE damage + guaranteed Burn DoT
+    let hitCount = 0;
+    const enemiesSnapshot = [...this.floor.enemies];
+    for (const e of enemiesSnapshot) {
+      const dx = e.x - m.targetX;
+      const dy = e.y - m.targetY;
+      const d = Math.hypot(dx, dy);
+      if (d <= m.radius + e.radius) {
+        hitCount++;
+        const falloff = 1 - Math.min(0.28, (d / Math.max(1, m.radius)) * 0.28);
+        const dmg = Math.round(stats.attack * (2.6 + (mLvl - 1) * 0.62) * stats.skillPowerMult * falloff);
+        const isCrit = Math.random() * 100 < stats.critChance + 15;
+        const finalDmg = Math.max(10, Math.round((isCrit ? dmg * 1.55 : dmg) - e.defense * 0.25));
+        this.damageEnemy(e, finalDmg, isCrit, dx, dy, Math.max(1, d), 'fire');
+        e.burnTimer = Math.max(e.burnTimer, 5.0 + (mLvl - 1) * 1.0);
+        e.burnTickTimer = 0.45;
+      }
+    }
+    if (hitCount > 0) {
+      this.spawnFloatingText(m.targetX, m.targetY - 24, `${hitCount}× VERBRANNT`, '#fb923c', 0.9);
+    }
+  }
+
+  private executeBurningSlayImpact(bs: BurningSlayEffect): void {
+    const p = this.player;
+    const stats = computePlayerStats(p);
+
+    // Forward lunge on the downward slam
+    const target = this.getTargetedEnemy();
+    let angle = bs.angle;
+    if (target) {
+      const tdx = target.x - p.x;
+      const tdy = target.y - p.y;
+      const tdist = Math.hypot(tdx, tdy);
+      if (tdist <= 155) {
+        angle = Math.atan2(tdy, tdx);
+        bs.angle = angle;
+        p.aimAngle = angle;
+        const stopDist = p.radius + target.radius + 8;
+        if (tdist > stopDist) {
+          const lunge = Math.min(34, tdist - stopDist);
+          this.moveEntity(p, Math.cos(angle) * lunge, Math.sin(angle) * lunge);
+        }
+      } else {
+        this.moveEntity(p, Math.cos(angle) * 14, Math.sin(angle) * 14);
+      }
+    } else {
+      this.moveEntity(p, Math.cos(angle) * 14, Math.sin(angle) * 14);
+    }
+
+    bs.x = p.x;
+    bs.y = p.y;
+
+    const slamX = p.x + Math.cos(angle) * 44;
+    const slamY = p.y + Math.sin(angle) * 44;
+
+    sound.burningSlaySlam();
+    this.addShake(0.28, 7.5);
+    this.rumble(0.85, 0.95, 220);
+
+    // Dramatic molten flame burst at impact point
+    this.burstParticles(slamX, slamY, '#fef08a', 14, 125);
+    this.burstParticles(slamX, slamY, '#f97316', 22, 155);
+    this.burstParticles(slamX, slamY, '#dc2626', 16, 110);
+
+    // Break nearby pots
+    for (const prop of this.floor.props) {
+      if (prop.kind !== 'pot' || prop.broken) continue;
+      if (Math.hypot(prop.x - slamX, prop.y - slamY) <= 58) {
+        prop.broken = true;
+        sound.potBreak();
+        this.burstParticles(prop.x, prop.y, '#b45309', 8, 65);
+        if (Math.random() < 0.7) {
+          this.spawnGoldDrop(prop.x, prop.y, 5 + Math.floor(Math.random() * 8 * this.floor.floorNumber));
+        }
+      }
+    }
+
+    // Massive fiery cleave hit check
+    let hitAny = false;
+    let closestHit: Enemy | null = null;
+    let closestHitDist = Infinity;
+
+    for (const e of [...this.floor.enemies]) {
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const dist = Math.hypot(dx, dy);
+      const distToSlam = Math.hypot(e.x - slamX, e.y - slamY);
+      const isTargeted = e.id === this.targetedEnemyId;
+
+      if (isTargeted) {
+        if (dist > 96 + e.radius && distToSlam > 68 + e.radius) continue;
+      } else {
+        if (distToSlam > 56 + e.radius && dist > 84 + e.radius) continue;
+        if (distToSlam > 52 + e.radius) {
+          let diff = Math.atan2(dy, dx) - angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) > Math.PI * 0.45) continue;
+        }
+      }
+
+      const bsLvl = p.skills?.burningSlay ?? 1;
+      const isCrit = Math.random() * 100 < Math.min(90, stats.critChance + 18);
+      const raw =
+        stats.attack *
+        2.35 *
+        (1 + (bsLvl - 1) * 0.22) *
+        stats.skillPowerMult *
+        (0.94 + Math.random() * 0.16) *
+        (isCrit ? 1.7 : 1.0);
+      const dmg = Math.max(8, Math.round(raw - e.defense * 0.3));
+      this.damageEnemy(e, dmg, isCrit, dx, dy, dist, 'fire');
+      e.burnTimer = Math.max(e.burnTimer, 4.5 + (bsLvl - 1) * 0.8);
+      hitAny = true;
+      p.burningSlayHits++;
+      this.syncQuestProgress();
+
+      if (e.hp > 0 && dist < closestHitDist) {
+        closestHit = e;
+        closestHitDist = dist;
+      }
+
+      if (stats.lifeSteal > 0) {
+        const leach = Math.max(1, Math.round((dmg * stats.lifeSteal) / 100));
+        if (p.hp < p.maxHp) {
+          p.hp = Math.min(p.maxHp, p.hp + leach);
+          this.spawnFloatingText(p.x, p.y - 16, `+${leach}`, '#f472b6', 0.78);
+        }
+      }
+    }
+
+    if (closestHit && (!this.targetedEnemyId || !this.floor.enemies.some((en) => en.id === this.targetedEnemyId))) {
+      this.targetedEnemyId = closestHit.id;
+    }
+
+    if (hitAny) {
+      this.hitstop = 0.055;
+    }
   }
 
   private performDash(): void {
     const p = this.player;
-    if (p.dashCooldown > 0 || p.stamina < 24) return;
-    p.stamina -= 24;
-    p.dashCooldown = 0.72;
+    const dashLvl = p.skills?.dash ?? 1;
+    const dashCost = Math.max(10, 24 - (dashLvl - 1) * 3);
+    const dashCd = Math.max(0.32, 0.72 - (dashLvl - 1) * 0.08);
+    if (p.dashCooldown > 0 || p.stamina < dashCost) return;
+    p.stamina -= dashCost;
+    p.dashCooldown = dashCd;
     p.dashTimer = 0.16;
-    p.invulnTimer = Math.max(p.invulnTimer, 0.26);
+    p.invulnTimer = Math.max(p.invulnTimer, 0.26 + (dashLvl - 1) * 0.04);
 
     let dx = this.touchMoveX;
     let dy = this.touchMoveY;
@@ -1176,20 +2135,28 @@ export class NexuzEngine {
       }
     }
 
-    // Hit enemies
+    // Hit enemies (guaranteed lock-on assist for the currently targeted enemy!)
     let hitAny = false;
+    let closestHit: Enemy | null = null;
+    let closestHitDist = Infinity;
     const hitList = [...this.floor.enemies];
     for (const e of hitList) {
       const dx = e.x - p.x;
       const dy = e.y - p.y;
       const dist = Math.hypot(dx, dy);
-      if (dist > reach + e.radius) continue;
+      const isTargeted = e.id === this.targetedEnemyId;
 
-      if (halfArc < Math.PI - 0.05) {
-        let diff = Math.atan2(dy, dx) - angle;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        if (Math.abs(diff) > halfArc) continue;
+      if (isTargeted) {
+        // Locked-on target gets generous guaranteed hit reach and ignores narrow arc cone
+        if (dist > reach + e.radius + 18) continue;
+      } else {
+        if (dist > reach + e.radius) continue;
+        if (halfArc < Math.PI - 0.05) {
+          let diff = Math.atan2(dy, dx) - angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) > halfArc) continue;
+        }
       }
 
       const isCrit = Math.random() * 100 < stats.critChance;
@@ -1199,6 +2166,10 @@ export class NexuzEngine {
 
       this.damageEnemy(e, dmg, isCrit, dx, dy, dist, element);
       hitAny = true;
+      if (e.hp > 0 && dist < closestHitDist) {
+        closestHit = e;
+        closestHitDist = dist;
+      }
 
       // Life steal from weapon/rings/amulets
       if (stats.lifeSteal > 0) {
@@ -1208,6 +2179,11 @@ export class NexuzEngine {
           this.spawnFloatingText(p.x, p.y - 16, `+${leach}`, '#f472b6', 0.78);
         }
       }
+    }
+
+    // Lock onto the attacked enemy if no target was locked (or previous target died)
+    if (closestHit && (!this.targetedEnemyId || !this.floor.enemies.some((en) => en.id === this.targetedEnemyId))) {
+      this.targetedEnemyId = closestHit.id;
     }
 
     if (hitAny) {
@@ -1288,6 +2264,9 @@ export class NexuzEngine {
     const idx = this.floor.enemies.indexOf(e);
     if (idx === -1) return;
     this.floor.enemies.splice(idx, 1);
+    if (this.targetedEnemyId === e.id) {
+      this.targetedEnemyId = null;
+    }
 
     this.runStats.monstersDefeated++;
     this.burstParticles(e.x, e.y, e.isBoss ? '#fbbf24' : '#cbd5e1', e.isBoss ? 36 : 14, e.isBoss ? 140 : 85);
@@ -1333,24 +2312,35 @@ export class NexuzEngine {
         });
       }
 
-      // Guarantee 1 epic/legendary boss drop directly!
+      // Guarantee 1 epic/legendary boss drop + Rune/Gem + Consumable!
       const bossLoot = generateEquipment(this.floor.floorNumber, undefined, 'epic', 0.35);
       this.spawnEquipmentDrop(e.x, e.y, bossLoot);
+      const bossRune = generateRuneGem(this.floor.floorNumber, undefined, 'epic', 0.25);
+      this.spawnRuneGemDrop(e.x - 16, e.y + 8, bossRune);
+      const bossScroll = generateConsumable(this.floor.floorNumber, 'xp_scroll');
+      this.spawnConsumableDrop(e.x + 16, e.y + 14, bossScroll);
       this.spawnSimpleDrop('potion', e.x + 18, e.y + 8);
       this.addToast('BOSS BESIEGT!', `Portal & Goldene Truhe erschienen!`, 'legendary', '#fbbf24');
     } else {
       sound.enemyDie();
       // Normal enemy loot drop chance
       const dropRoll = Math.random();
-      if (dropRoll < 0.24) {
+      if (dropRoll < 0.22) {
         const item = generateEquipment(this.floor.floorNumber);
         this.spawnEquipmentDrop(e.x, e.y, item);
-      } else if (dropRoll < 0.34) {
+      } else if (dropRoll < 0.36) {
+        const rg = generateRuneGem(this.floor.floorNumber);
+        this.spawnRuneGemDrop(e.x, e.y, rg);
+      } else if (dropRoll < 0.50) {
+        const con = generateConsumable(this.floor.floorNumber);
+        this.spawnConsumableDrop(e.x, e.y, con);
+      } else if (dropRoll < 0.58) {
         this.spawnSimpleDrop('potion', e.x, e.y);
-      } else if (dropRoll < 0.48) {
+      } else if (dropRoll < 0.70) {
         this.spawnSimpleDrop('heart', e.x, e.y);
       }
     }
+    this.syncQuestProgress();
   }
 
   private grantXp(amount: number): void {
@@ -1364,26 +2354,38 @@ export class NexuzEngine {
       p.baseDefense += 1;
       p.baseMaxHp += 18;
       p.baseCrit += 1;
+      p.attributePoints += 3;
+      p.skillPoints += 1;
       const st = computePlayerStats(p);
       p.maxHp = st.maxHp;
       p.hp = st.maxHp;
+      p.maxStamina = st.maxStamina;
+      p.stamina = st.maxStamina;
       sound.levelUp();
       this.spawnFloatingText(p.x, p.y - 26, `LEVEL ${p.level}!`, '#fbbf24', 1.35);
       this.burstParticles(p.x, p.y, '#fbbf24', 22, 110);
-      this.addToast(`Stufenaufstieg! Level ${p.level}`, '+3 ANG · +1 VER · +18 Max LP · voll geheilt', 'legendary', '#fbbf24');
+      this.addToast(
+        `Stufenaufstieg! Level ${p.level}`,
+        '+3 Attributpunkte · +1 Fertigkeitspunkt',
+        'legendary',
+        '#fbbf24',
+      );
     }
   }
 
   private addGold(amount: number, showFloat = true): void {
-    this.player.gold += amount;
-    this.runStats.goldCollected += amount;
+    const mult = showFloat ? computePlayerStats(this.player).goldMult : 1;
+    const total = Math.max(1, Math.round(amount * mult));
+    this.player.gold += total;
+    this.runStats.goldCollected += total;
+    this.syncQuestProgress();
     if (this.runStats.goldCollected > this.records.bestGold) {
       this.records.bestGold = this.runStats.goldCollected;
       saveRecords(this.records);
       this.runStats.bestGold = this.records.bestGold;
     }
     if (showFloat) {
-      this.spawnFloatingText(this.player.x, this.player.y - 16, `+${amount}g`, '#fbbf24', 0.85);
+      this.spawnFloatingText(this.player.x, this.player.y - 16, `+${total}g`, '#fbbf24', 0.85);
     }
   }
 
@@ -1431,7 +2433,7 @@ export class NexuzEngine {
         e.burnTickTimer -= dt;
         if (e.burnTickTimer <= 0) {
           e.burnTickTimer = 0.6;
-          const bDmg = Math.max(2, Math.round(this.floor.floorNumber * 3 + 3));
+          const bDmg = Math.max(2, Math.round(this.floor.floorNumber * 3 + 3 + (this.player.skills?.meteor ?? 1) * 2));
           e.hp -= bDmg;
           this.spawnFloatingText(e.x, e.y - e.radius, `${bDmg}`, '#f97316', 0.8);
           this.burstParticles(e.x, e.y, '#f97316', 3, 35);
@@ -1775,7 +2777,7 @@ export class NexuzEngine {
 
       const d = Math.hypot(g.x - p.x, g.y - p.y);
       // Magnet auto-pickup for consumables & gold
-      if (g.kind !== 'equipment') {
+      if (g.kind !== 'equipment' && g.kind !== 'rune_gem' && g.kind !== 'consumable') {
         if (d < 64) {
           const pull = (1 - d / 64) * 210 * dt;
           g.x += ((p.x - g.x) / Math.max(1, d)) * pull;
@@ -1820,33 +2822,59 @@ export class NexuzEngine {
       return;
     }
 
-    // 2. Ground Equipment pickup
+    // 2. Ground Equipment / RuneGem / Consumable pickup
     const lootIdx = this.groundLoot.findIndex(
-      (g) => g.kind === 'equipment' && Math.hypot(g.x - p.x, g.y - p.y) < 40,
+      (g) => (g.kind === 'equipment' || g.kind === 'rune_gem' || g.kind === 'consumable') && Math.hypot(g.x - p.x, g.y - p.y) < 40,
     );
     if (lootIdx !== -1) {
       const g = this.groundLoot[lootIdx];
-      const item = g.item!;
-      if (p.inventory.length >= MAX_INVENTORY_SIZE) {
-        this.addToast('Rucksack voll!', 'Verkaufe Items im Inventar (I)', undefined, '#f87171');
+      if (g.kind === 'equipment' && g.item) {
+        const item = g.item;
+        if (p.inventory.length >= MAX_INVENTORY_SIZE) {
+          this.addToast('Rucksack voll!', `Waffen & Rüstungen (${MAX_INVENTORY_SIZE}/${MAX_INVENTORY_SIZE})`, undefined, '#f87171');
+          return;
+        }
+        this.groundLoot.splice(lootIdx, 1);
+        this.runStats.lootFound++;
+        sound.lootPickup(item.rarity);
+
+        if (!p.equipment[item.slot]) {
+          p.equipment[item.slot] = item;
+          const st = computePlayerStats(p);
+          p.maxHp = st.maxHp;
+          this.addToast(`Ausgerüstet: ${item.name}`, RARITY_META[item.rarity].label, item.rarity, RARITY_META[item.rarity].color);
+        } else {
+          p.inventory.push(item);
+          this.addToast(`Aufgehoben: ${item.name}`, `${RARITY_META[item.rarity].label} · Drücke [I]`, item.rarity, RARITY_META[item.rarity].color);
+        }
+        this.emitHud();
         return;
       }
-      this.groundLoot.splice(lootIdx, 1);
-      this.runStats.lootFound++;
-      sound.lootPickup(item.rarity);
-
-      // Auto-equip empty ring/amulet slot for instant joy
-      if (!p.equipment[item.slot]) {
-        p.equipment[item.slot] = item;
-        const st = computePlayerStats(p);
-        p.maxHp = st.maxHp;
-        this.addToast(`Ausgerüstet: ${item.name}`, RARITY_META[item.rarity].label, item.rarity, RARITY_META[item.rarity].color);
-      } else {
-        p.inventory.push(item);
-        this.addToast(`Aufgehoben: ${item.name}`, `${RARITY_META[item.rarity].label} · Drücke [I]`, item.rarity, RARITY_META[item.rarity].color);
+      if (g.kind === 'rune_gem' && g.runeGem) {
+        const rg = g.runeGem;
+        if (!this.addRuneGemToBag(rg)) {
+          this.addToast('Beutel voll!', `Runen & Edelsteine (${MAX_RUNE_GEM_BAG_SIZE}/${MAX_RUNE_GEM_BAG_SIZE})`, undefined, '#f87171');
+          return;
+        }
+        this.groundLoot.splice(lootIdx, 1);
+        this.runStats.lootFound++;
+        sound.lootPickup(rg.rarity);
+        this.addToast(`Aufgehoben: ${rg.name}`, `Runen & Edelsteine · Drücke [I]`, rg.rarity, rg.color);
+        this.emitHud();
+        return;
       }
-      this.emitHud();
-      return;
+      if (g.kind === 'consumable' && g.consumable) {
+        const con = g.consumable;
+        if (!this.addConsumableToBag(con)) {
+          this.addToast('Beutel voll!', `Tränke & Schriftrollen (${MAX_CONSUMABLE_BAG_SIZE}/${MAX_CONSUMABLE_BAG_SIZE})`, undefined, '#f87171');
+          return;
+        }
+        this.groundLoot.splice(lootIdx, 1);
+        sound.lootPickup(con.rarity);
+        this.addToast(`Aufgehoben: ${con.name}`, `Tränke & Schriftrollen · Drücke [I]`, con.rarity, con.color);
+        this.emitHud();
+        return;
+      }
     }
 
     // 3. Chests
@@ -1872,10 +2900,12 @@ export class NexuzEngine {
   private openChest(chest: PropEntity): void {
     chest.opened = true;
     this.runStats.chestsOpened++;
+    this.syncQuestProgress();
     sound.chestOpen();
     this.rumble(0.25, 0.35, 120);
     this.burstParticles(chest.x, chest.y, '#fbbf24', 18, 90);
     const isGold = chest.kind === 'chest_gold';
+    const luck = computePlayerStats(this.player).lootLuck;
 
     // Gold burst
     for (let i = 0; i < (isGold ? 5 : 3); i++) {
@@ -1884,13 +2914,23 @@ export class NexuzEngine {
 
     // Guaranteed Loot
     const minRarity: Rarity = isGold ? 'epic' : 'rare';
-    const item = generateEquipment(this.floor.floorNumber, undefined, minRarity, isGold ? 0.3 : 0.1);
+    const item = generateEquipment(this.floor.floorNumber, undefined, minRarity, (isGold ? 0.3 : 0.1) + luck);
     this.spawnEquipmentDrop(chest.x, chest.y + 8, item);
 
     if (isGold) {
-      const bonusItem = generateEquipment(this.floor.floorNumber, undefined, 'rare', 0.15);
+      const bonusItem = generateEquipment(this.floor.floorNumber, undefined, 'rare', 0.15 + luck);
       this.spawnEquipmentDrop(chest.x + 12, chest.y + 12, bonusItem);
+      const rg = generateRuneGem(this.floor.floorNumber, undefined, 'rare', 0.2 + luck);
+      this.spawnRuneGemDrop(chest.x - 16, chest.y + 8, rg);
+      const con = generateConsumable(this.floor.floorNumber);
+      this.spawnConsumableDrop(chest.x + 18, chest.y + 6, con);
       this.spawnSimpleDrop('potion', chest.x - 14, chest.y + 12);
+    } else if (Math.random() < 0.7) {
+      if (Math.random() < 0.5) {
+        this.spawnRuneGemDrop(chest.x - 12, chest.y + 10, generateRuneGem(this.floor.floorNumber, undefined, 'common', luck));
+      } else {
+        this.spawnConsumableDrop(chest.x + 12, chest.y + 10, generateConsumable(this.floor.floorNumber));
+      }
     }
   }
 
@@ -1906,6 +2946,38 @@ export class NexuzEngine {
       z: 6,
       vz: 145,
       item,
+      age: 0,
+    });
+  }
+
+  private spawnRuneGemDrop(x: number, y: number, runeGem: RuneGemItem): void {
+    const a = Math.random() * Math.PI * 2;
+    this.groundLoot.push({
+      id: nextId('rg'),
+      kind: 'rune_gem',
+      x,
+      y,
+      vx: Math.cos(a) * (26 + Math.random() * 22),
+      vy: Math.sin(a) * (26 + Math.random() * 22),
+      z: 6,
+      vz: 140,
+      runeGem,
+      age: 0,
+    });
+  }
+
+  private spawnConsumableDrop(x: number, y: number, consumable: ConsumableItem): void {
+    const a = Math.random() * Math.PI * 2;
+    this.groundLoot.push({
+      id: nextId('cn'),
+      kind: 'consumable',
+      x,
+      y,
+      vx: Math.cos(a) * (24 + Math.random() * 22),
+      vy: Math.sin(a) * (24 + Math.random() * 22),
+      z: 6,
+      vz: 135,
+      consumable,
       age: 0,
     });
   }
@@ -1956,7 +3028,7 @@ export class NexuzEngine {
     }
 
     const loot = this.groundLoot.find(
-      (g) => g.kind === 'equipment' && Math.hypot(g.x - p.x, g.y - p.y) < 44,
+      (g) => (g.kind === 'equipment' || g.kind === 'rune_gem' || g.kind === 'consumable') && Math.hypot(g.x - p.x, g.y - p.y) < 44,
     );
     if (loot?.item) {
       const m = RARITY_META[loot.item.rarity];
@@ -1964,6 +3036,24 @@ export class NexuzEngine {
         label: `${keyTag} ${loot.item.name}`,
         sublabel: m.label,
         color: m.color,
+        kind: 'loot',
+      };
+    }
+    if (loot?.runeGem) {
+      const m = RARITY_META[loot.runeGem.rarity];
+      return {
+        label: `${keyTag} ${loot.runeGem.name}`,
+        sublabel: `${loot.runeGem.kind === 'rune' ? 'Rune' : 'Edelstein'} · ${m.label}`,
+        color: loot.runeGem.color,
+        kind: 'loot',
+      };
+    }
+    if (loot?.consumable) {
+      const m = RARITY_META[loot.consumable.rarity];
+      return {
+        label: `${keyTag} ${loot.consumable.name}`,
+        sublabel: `${loot.consumable.kind === 'potion' ? 'Trank' : 'Schriftrolle'} · ${m.label}`,
+        color: loot.consumable.color,
         kind: 'loot',
       };
     }
@@ -2000,6 +3090,84 @@ export class NexuzEngine {
       s.x = this.player.x;
       s.y = this.player.y;
       return s.timer > 0;
+    });
+    this.burningSlays = this.burningSlays.filter((bs) => {
+      bs.timer -= dt;
+      bs.x = this.player.x;
+      bs.y = this.player.y;
+      const t = 1 - bs.timer / bs.duration;
+
+      // Spawn glowing embers behind & over hero while sword is drawn/swinging
+      if (t < 0.72 && Math.random() < 0.85) {
+        const tip = this.computeBurningSlayTip(bs, t);
+        bs.trail.push({ tx: tip.x, ty: tip.y, alpha: 1 });
+        if (bs.trail.length > 18) bs.trail.shift();
+        this.particles.push({
+          x: tip.x + (Math.random() - 0.5) * 6,
+          y: tip.y + (Math.random() - 0.5) * 6,
+          z: 0,
+          vx: (Math.random() - 0.5) * 32,
+          vy: -18 - Math.random() * 28,
+          vz: 0,
+          size: Math.random() < 0.5 ? 3 : 2,
+          color: Math.random() < 0.35 ? '#fef08a' : Math.random() < 0.7 ? '#f97316' : '#dc2626',
+          life: 0.22 + Math.random() * 0.16,
+          maxLife: 0.38,
+          gravity: 0,
+        });
+      }
+      for (const tr of bs.trail) tr.alpha -= dt * 3.8;
+
+      if (!bs.hitDone && t >= 0.58) {
+        bs.hitDone = true;
+        this.executeBurningSlayImpact(bs);
+      }
+      return bs.timer > 0;
+    });
+    this.meteors = this.meteors.filter((m) => {
+      m.timer -= dt;
+      if (m.timer > 0) {
+        // Trail embers behind falling meteor rock
+        const prog = 1 - m.timer / m.fallDuration;
+        const rx = m.startX + (m.targetX - m.startX) * prog;
+        const ry = m.startY + (m.targetY - m.startY) * prog;
+        for (let i = 0; i < 2; i++) {
+          this.particles.push({
+            x: rx + (Math.random() - 0.5) * 14,
+            y: ry + (Math.random() - 0.5) * 14,
+            z: 0,
+            vx: (Math.random() - 0.5) * 35 - 15,
+            vy: -25 - Math.random() * 25,
+            vz: 0,
+            size: Math.random() < 0.4 ? 4 : 3,
+            color: Math.random() < 0.3 ? '#fef08a' : Math.random() < 0.7 ? '#f97316' : '#dc2626',
+            life: 0.25 + Math.random() * 0.15,
+            maxLife: 0.4,
+            gravity: 0,
+          });
+        }
+      } else if (!m.impactDone) {
+        m.impactDone = true;
+        this.executeMeteorImpact(m);
+      } else if (Math.random() < 0.25) {
+        // Lingering rising embers from scorched crater
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.random() * m.radius * 0.75;
+        this.particles.push({
+          x: m.targetX + Math.cos(ang) * rad,
+          y: m.targetY + Math.sin(ang) * rad,
+          z: 0,
+          vx: (Math.random() - 0.5) * 16,
+          vy: -22 - Math.random() * 20,
+          vz: 0,
+          size: 2,
+          color: Math.random() < 0.5 ? '#f97316' : '#fde047',
+          life: 0.35,
+          maxLife: 0.35,
+          gravity: 0,
+        });
+      }
+      return m.timer > -m.craterDuration;
     });
     this.particles = this.particles.filter((pt) => {
       pt.life -= dt;
@@ -2101,13 +3269,19 @@ export class NexuzEngine {
       stats: computePlayerStats(this.player),
       equipment: { ...this.player.equipment },
       inventory: [...this.player.inventory],
+      runeGemBag: [...this.player.runeGemBag],
+      socketedRunes: [...this.player.socketedRunes],
+      consumableBag: this.player.consumableBag.map((c) => ({ ...c })),
       activeBoss,
       interactPrompt: this.phase === 'PLAYING' ? this.computeInteractPrompt() : null,
       toasts: [...this.toasts],
       runStats: { ...this.runStats },
       muted: sound.isMuted(),
-      spinReadyRatio: Math.max(0, Math.min(1, 1 - this.player.spinCooldown / 2.4)),
-      dashReadyRatio: Math.max(0, Math.min(1, 1 - this.player.dashCooldown / 0.72)),
+      spinReadyRatio: Math.max(0, Math.min(1, 1 - this.player.spinCooldown / Math.max(1.1, 2.4 - ((this.player.skills?.spin ?? 1) - 1) * 0.25))),
+      burningSlayReadyRatio: Math.max(0, Math.min(1, 1 - this.player.burningSlayCooldown / Math.max(1.8, 3.6 - ((this.player.skills?.burningSlay ?? 1) - 1) * 0.35))),
+      meteorReadyRatio: Math.max(0, Math.min(1, 1 - this.player.meteorCooldown / this.getMeteorMaxCooldown())),
+      meteorAiming: this.meteorAiming,
+      dashReadyRatio: Math.max(0, Math.min(1, 1 - this.player.dashCooldown / Math.max(0.32, 0.72 - ((this.player.skills?.dash ?? 1) - 1) * 0.08))),
       shrineUsedHeal: this.shrineUsedHeal,
       shrineChestPrice: this.getShrineChestPrice(),
       shrineHealPrice: this.getShrineHealPrice(),
@@ -2116,6 +3290,14 @@ export class NexuzEngine {
       savedFloor: this.savedRunCache?.floorNumber ?? 1,
       gamepadConnected: this.gamepadConnected,
       gamepadName: this.gamepadName,
+      heroName: this.player.heroName,
+      attributes: { ...this.player.attributes },
+      attributePoints: this.player.attributePoints,
+      skillPoints: this.player.skillPoints,
+      skills: { ...this.player.skills },
+      quests: this.quests.map((q) => ({ ...q })),
+      claimableQuestsCount: this.quests.filter((q) => !q.claimed && q.progress >= q.target).length,
+      activeBookTab: this.activeBookTab,
     });
   }
 
@@ -2198,6 +3380,109 @@ export class NexuzEngine {
         ctx.arc(h.x, h.y, h.radius, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+
+    // 2b. Meteor Scorched Craters & Incoming Target Warnings (on ground)
+    for (const m of this.meteors) {
+      ctx.save();
+      if (!m.impactDone) {
+        const prog = Math.max(0, Math.min(1, 1 - m.timer / m.fallDuration));
+        ctx.fillStyle = `rgba(239, 68, 68, ${0.18 + prog * 0.22})`;
+        ctx.beginPath();
+        ctx.arc(m.targetX, m.targetY, m.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(m.targetX, m.targetY, m.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        // Shrinking impact ring
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(m.targetX, m.targetY, Math.max(4, m.radius * (1 - prog)), 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const fade = Math.max(0, 1 + m.timer / m.craterDuration);
+        ctx.fillStyle = `rgba(24, 12, 8, ${fade * 0.72})`;
+        ctx.beginPath();
+        ctx.ellipse(m.targetX, m.targetY, m.radius * 0.85, m.radius * 0.62, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(249, 115, 22, ${fade * 0.75})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(m.targetX, m.targetY, m.radius * 0.56, m.radius * 0.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        // Expanding fiery shockwave just after impact
+        const sinceImpact = -m.timer;
+        if (sinceImpact < 0.35) {
+          const sw = sinceImpact / 0.35;
+          ctx.strokeStyle = `rgba(254, 240, 138, ${1 - sw})`;
+          ctx.lineWidth = 5 * (1 - sw);
+          ctx.beginPath();
+          ctx.arc(m.targetX, m.targetY, m.radius * (0.4 + sw * 0.95), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2c. Meteor Aiming Reticle & Selectable Range Limit while holding L2/LT or R
+    if (this.meteorAiming && this.phase === 'PLAYING') {
+      const r = this.getMeteorRadius();
+      const maxRange = this.getMeteorMaxRange();
+      const pulse = 0.88 + Math.sin(this.elapsed * 12) * 0.12;
+      ctx.save();
+
+      // Visible cast range boundary ring centered on hero (grows with Meteor skill level!)
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.06)';
+      ctx.beginPath();
+      ctx.arc(this.player.x, this.player.y, maxRange, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      ctx.arc(this.player.x, this.player.y, maxRange, -this.elapsed * 0.35, -this.elapsed * 0.35 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle cast tether line from hero to target zone
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(this.player.x, this.player.y);
+      ctx.lineTo(this.meteorAimX, this.meteorAimY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target AoE blast region
+      ctx.fillStyle = `rgba(239, 68, 68, ${0.22 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(this.meteorAimX, this.meteorAimY, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath();
+      ctx.arc(this.meteorAimX, this.meteorAimY, r, this.elapsed * 1.6, this.elapsed * 1.6 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Inner crosshair
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(this.meteorAimX, this.meteorAimY, 10, 0, Math.PI * 2);
+      ctx.moveTo(this.meteorAimX - 18, this.meteorAimY);
+      ctx.lineTo(this.meteorAimX + 18, this.meteorAimY);
+      ctx.moveTo(this.meteorAimX, this.meteorAimY - 18);
+      ctx.lineTo(this.meteorAimX, this.meteorAimY + 18);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -2284,7 +3569,6 @@ export class NexuzEngine {
             ctx.fillRect(Math.round(g.x - 2), Math.round(g.y - 8 - bob), 4, 3);
           } else if (g.kind === 'equipment' && g.item) {
             const m = RARITY_META[g.item.rarity];
-            // Vertical loot light beam for Rare+
             if (g.item.rarity !== 'common') {
               const beamH = g.item.rarity === 'legendary' ? 70 : g.item.rarity === 'epic' ? 52 : 36;
               const grad = ctx.createLinearGradient(g.x, g.y, g.x, g.y - beamH);
@@ -2303,6 +3587,34 @@ export class NexuzEngine {
             ctx.font = 'bold 9px monospace';
             ctx.textAlign = 'center';
             ctx.fillText(m.symbol, g.x, g.y - 0.5 - bob);
+          } else if (g.kind === 'rune_gem' && g.runeGem) {
+            const rg = g.runeGem;
+            const m = RARITY_META[rg.rarity];
+            const beamH = rg.rarity === 'legendary' ? 62 : rg.rarity === 'epic' ? 46 : 28;
+            const grad = ctx.createLinearGradient(g.x, g.y, g.x, g.y - beamH);
+            grad.addColorStop(0, rg.color + '77');
+            grad.addColorStop(1, rg.color + '00');
+            ctx.fillStyle = grad;
+            ctx.fillRect(g.x - 4, g.y - beamH, 8, beamH);
+            ctx.fillStyle = '#0b0e15';
+            ctx.fillRect(Math.round(g.x - 8), Math.round(g.y - 11 - bob), 16, 16);
+            ctx.fillStyle = m.border;
+            ctx.fillRect(Math.round(g.x - 7), Math.round(g.y - 10 - bob), 14, 14);
+            ctx.fillStyle = rg.color;
+            ctx.font = 'bold 10px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(rg.kind === 'rune' ? 'ᚱ' : '◆', g.x, g.y - 0.5 - bob);
+          } else if (g.kind === 'consumable' && g.consumable) {
+            const con = g.consumable;
+            const m = RARITY_META[con.rarity];
+            ctx.fillStyle = '#0b0e15';
+            ctx.fillRect(Math.round(g.x - 7), Math.round(g.y - 10 - bob), 14, 14);
+            ctx.fillStyle = m.border;
+            ctx.fillRect(Math.round(g.x - 6), Math.round(g.y - 9 - bob), 12, 12);
+            ctx.fillStyle = con.color;
+            ctx.font = 'bold 10px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(con.kind === 'potion' ? '+' : '§', g.x, g.y - 0.5 - bob);
           }
         },
       });
@@ -2318,6 +3630,49 @@ export class NexuzEngine {
           const sp = this.sprites.enemies[e.kind][frame];
           const size = e.isBoss ? 68 : e.kind === 'golem' ? 38 : 30;
           const hop = e.kind === 'slime' ? Math.abs(Math.sin(e.animTime * 5)) * 5 : 0;
+          const isTargeted = e.id === this.targetedEnemyId;
+
+          // Target selection circle (Auswahlkreis) under the locked-on enemy
+          if (isTargeted) {
+            const pulse = 1 + Math.sin(this.elapsed * 7) * 0.07;
+            const rx = (e.isBoss ? 34 : e.kind === 'golem' ? 22 : 18) * pulse;
+            const ry = rx * 0.48;
+            const cy = e.y + size * 0.24;
+
+            ctx.save();
+            // Subtle warm ground glow
+            ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+            ctx.beginPath();
+            ctx.ellipse(e.x, cy, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Outer amber dashed rotating ring
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 4]);
+            ctx.lineDashOffset = -this.elapsed * 22;
+            ctx.beginPath();
+            ctx.ellipse(e.x, cy, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Crisp bright inner ring
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(254, 240, 138, 0.72)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.ellipse(e.x, cy, rx * 0.78, ry * 0.78, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // 4 cardinal lock-on ticks
+            ctx.fillStyle = '#fef08a';
+            const tickOut = rx + 2.5;
+            const tickV = ry + 2;
+            ctx.fillRect(Math.round(e.x - tickOut - 2), Math.round(cy - 1), 4, 2);
+            ctx.fillRect(Math.round(e.x + tickOut - 2), Math.round(cy - 1), 4, 2);
+            ctx.fillRect(Math.round(e.x - 1), Math.round(cy - tickV - 2), 2, 4);
+            ctx.fillRect(Math.round(e.x - 1), Math.round(cy + tickV - 2), 2, 4);
+            ctx.restore();
+          }
 
           // Contact shadow
           ctx.fillStyle = 'rgba(0,0,0,0.42)';
@@ -2331,15 +3686,26 @@ export class NexuzEngine {
           ctx.drawImage(sp, Math.round(e.x - size / 2), Math.round(e.y - size * 0.72 - hop), size, size);
           ctx.restore();
 
-          // Tiny overhead HP bar for damaged regular enemies
-          if (!e.isBoss && e.hp < e.maxHp) {
-            const bw = 24;
+          // Overhead HP bar for damaged OR targeted regular enemies
+          if (!e.isBoss && (e.hp < e.maxHp || isTargeted)) {
+            const bw = isTargeted ? 30 : 24;
             const bx = e.x - bw / 2;
             const by = e.y - size * 0.8 - hop;
-            ctx.fillStyle = '#0f172a';
+            ctx.fillStyle = isTargeted ? '#fbbf24' : '#0f172a';
             ctx.fillRect(bx - 1, by - 1, bw + 2, 5);
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(bx, by, bw, 3);
             ctx.fillStyle = '#dc2626';
             ctx.fillRect(bx, by, Math.max(1, (e.hp / e.maxHp) * bw), 3);
+
+            if (isTargeted) {
+              ctx.font = 'bold 7px "Outfit", sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = '#090c12';
+              ctx.fillText(e.name, e.x + 1, by - 3);
+              ctx.fillStyle = '#fef08a';
+              ctx.fillText(e.name, e.x, by - 4);
+            }
           }
         },
       });
@@ -2361,6 +3727,13 @@ export class NexuzEngine {
 
         if (p.invulnTimer > 0 && Math.floor(this.elapsed * 20) % 2 === 0 && p.dashTimer <= 0) {
           ctx.globalAlpha = 0.55;
+        }
+        // Draw Burning Slay windup BEHIND the hero's back
+        for (const bs of this.burningSlays) {
+          const t = 1 - bs.timer / bs.duration;
+          if (this.computeBurningSlayTip(bs, t).isBehind) {
+            this.renderBurningSlay(ctx, bs);
+          }
         }
         ctx.save();
         if (p.hitFlash > 0) ctx.filter = 'brightness(2.8)';
@@ -2404,6 +3777,51 @@ export class NexuzEngine {
       ctx.restore();
     }
 
+    // 6b. Burning Slay Overhead Flaming Greatsword Animation
+    for (const bs of this.burningSlays) {
+      const t = 1 - bs.timer / bs.duration;
+      if (!this.computeBurningSlayTip(bs, t).isBehind) {
+        this.renderBurningSlay(ctx, bs);
+      }
+    }
+
+    // 6c. Falling Meteor Rock + Blazing Tail
+    for (const m of this.meteors) {
+      if (m.impactDone) continue;
+      const prog = Math.max(0, Math.min(1, 1 - m.timer / m.fallDuration));
+      const rx = m.startX + (m.targetX - m.startX) * prog;
+      const ry = m.startY + (m.targetY - m.startY) * prog;
+      ctx.save();
+      // Fiery streak tail
+      const tailGrad = ctx.createLinearGradient(rx, ry, rx - 55, ry - 95);
+      tailGrad.addColorStop(0, 'rgba(254, 240, 138, 0.92)');
+      tailGrad.addColorStop(0.35, 'rgba(249, 115, 22, 0.72)');
+      tailGrad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.strokeStyle = tailGrad;
+      ctx.lineWidth = 22;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 52, ry - 90);
+      ctx.stroke();
+      // Glowing outer fireball
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 18, 0, Math.PI * 2);
+      ctx.fill();
+      // Jagged magma boulder core
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 13, 0, Math.PI * 2);
+      ctx.fill();
+      // White-hot leading rim
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(rx + 4, ry + 5, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // 7. Chain lightning arcs
     for (const arc of this.lightningArcs) {
       ctx.strokeStyle = '#fef08a';
@@ -2435,7 +3853,7 @@ export class NexuzEngine {
     }
     ctx.globalAlpha = 1;
 
-    // 10. Warm flickering torchlight glow pass
+    // 10. Warm flickering torchlight glow pass (+ Burning Slay fire illumination)
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const flicker = 0.92 + Math.sin(this.elapsed * 11) * 0.06;
@@ -2449,6 +3867,35 @@ export class NexuzEngine {
       ctx.fillStyle = grd;
       ctx.beginPath();
       ctx.arc(pr.x, pr.y - 10, 96 * flicker, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const bs of this.burningSlays) {
+      const t = 1 - bs.timer / bs.duration;
+      const intensity = t < 0.6 ? 0.36 + t * 0.35 : Math.max(0, (1 - t) * 1.4);
+      const rad = t >= 0.58 ? 115 : 82;
+      const gx = t >= 0.58 ? bs.x + Math.cos(bs.angle) * 32 : bs.x;
+      const gy = t >= 0.58 ? bs.y + Math.sin(bs.angle) * 32 : bs.y - 12;
+      const grd = ctx.createRadialGradient(gx, gy, 4, gx, gy, rad);
+      grd.addColorStop(0, `rgba(254, 240, 138, ${intensity * 0.55})`);
+      grd.addColorStop(0.45, `rgba(249, 115, 22, ${intensity * 0.4})`);
+      grd.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.arc(gx, gy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const m of this.meteors) {
+      const intensity = !m.impactDone
+        ? 0.45
+        : Math.max(0, (1 + m.timer / m.craterDuration) * 0.55);
+      const rad = m.impactDone ? m.radius * 1.55 : m.radius * 1.15;
+      const grd = ctx.createRadialGradient(m.targetX, m.targetY, 6, m.targetX, m.targetY, rad);
+      grd.addColorStop(0, `rgba(254, 240, 138, ${intensity * 0.6})`);
+      grd.addColorStop(0.45, `rgba(249, 115, 22, ${intensity * 0.42})`);
+      grd.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.arc(m.targetX, m.targetY, rad, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -2555,6 +4002,177 @@ export class NexuzEngine {
     const pty = this.player.y / TILE_SIZE;
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(ox + ptx * sx - 2, oy + pty * sy - 2, 4, 4);
+    ctx.restore();
+  }
+
+  // Computes the 2D projected tip position of the Burning Slay greatsword
+  // as it sweeps from BEHIND the hero -> HIGH OVER the hero's head -> FORWARD down!
+  private computeBurningSlayTip(bs: BurningSlayEffect, t: number): { x: number; y: number; hiltX: number; hiltY: number; bladeAngle: number; isBehind: boolean } {
+    const fwdX = Math.cos(bs.angle);
+    const fwdY = Math.sin(bs.angle);
+
+    // Normalized overhead arc angle theta:
+    // -0.78*PI = low behind the player's back
+    //  0       = straight vertically UP above the player's head
+    // +0.54*PI = slammed forward into the ground in front of the player!
+    let theta: number;
+    if (t < 0.28) {
+      // Windup behind the player's back
+      const w = t / 0.28;
+      const eased = 1 - Math.pow(1 - w, 2);
+      theta = -Math.PI * 0.62 - eased * Math.PI * 0.2;
+    } else if (t < 0.62) {
+      // Explosive overhead sweep OVER the hero to the front
+      const s = (t - 0.28) / 0.34;
+      const eased = s < 0.5 ? 2 * s * s : 1 - Math.pow(-2 * s + 2, 2) / 2;
+      theta = -Math.PI * 0.82 + eased * (Math.PI * 1.36);
+    } else {
+      // Brief planted bounce in the ground
+      theta = Math.PI * 0.54;
+    }
+
+    const forwardOffset = Math.sin(theta); // -1 behind, 0 overhead, +1 forward
+    const heightOffset = Math.cos(theta);  // +1 high over head, -0.15 near ground
+
+    const hiltRadius = 11;
+    const swordLen = 42;
+
+    const pivotX = bs.x;
+    const pivotY = bs.y - 10;
+
+    const hiltX = pivotX + fwdX * forwardOffset * hiltRadius;
+    const hiltY = pivotY + fwdY * forwardOffset * (hiltRadius * 0.6) - heightOffset * 12;
+
+    const tipX = pivotX + fwdX * forwardOffset * (hiltRadius + swordLen);
+    const tipY = pivotY + fwdY * forwardOffset * ((hiltRadius + swordLen) * 0.55) - heightOffset * (swordLen * 0.92 + 6);
+
+    return {
+      x: tipX,
+      y: tipY,
+      hiltX,
+      hiltY,
+      bladeAngle: Math.atan2(tipY - hiltY, tipX - hiltX),
+      isBehind: theta < -Math.PI * 0.22,
+    };
+  }
+
+  private renderBurningSlay(ctx: CanvasRenderingContext2D, bs: BurningSlayEffect): void {
+    const t = 1 - bs.timer / bs.duration;
+    const fade = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : 1;
+    const pose = this.computeBurningSlayTip(bs, t);
+    const flick = Math.sin(this.elapsed * 48) * 1.8;
+
+    ctx.save();
+
+    // 1. Blazing multi-layer flame ribbon following the overhead swing arc!
+    if (bs.trail.length > 1) {
+      for (let i = 1; i < bs.trail.length; i++) {
+        const a = bs.trail[i - 1];
+        const b = bs.trail[i];
+        const segAlpha = Math.max(0, b.alpha) * fade;
+        if (segAlpha <= 0.02) continue;
+        const frac = i / bs.trail.length;
+
+        ctx.strokeStyle = `rgba(220, 38, 38, ${segAlpha * 0.75})`;
+        ctx.lineWidth = 18 * frac + 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.tx, a.ty);
+        ctx.lineTo(b.tx, b.ty);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(249, 115, 22, ${segAlpha * 0.88})`;
+        ctx.lineWidth = 11 * frac + 1;
+        ctx.beginPath();
+        ctx.moveTo(a.tx, a.ty);
+        ctx.lineTo(b.tx, b.ty);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(254, 240, 138, ${segAlpha * 0.92})`;
+        ctx.lineWidth = 4.5 * frac;
+        ctx.beginPath();
+        ctx.moveTo(a.tx, a.ty);
+        ctx.lineTo(b.tx, b.ty);
+        ctx.stroke();
+      }
+    }
+
+    // 2. Fiery ground shockwave ring on forward slam impact!
+    if (t >= 0.58) {
+      const imp = (t - 0.58) / 0.42;
+      const slamX = bs.x + Math.cos(bs.angle) * 44;
+      const slamY = bs.y + Math.sin(bs.angle) * 44;
+      const r = 14 + imp * 52;
+      ctx.globalAlpha = Math.max(0, (1 - imp) * 0.9);
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = Math.max(1, 6 * (1 - imp));
+      ctx.beginPath();
+      ctx.ellipse(slamX, slamY, r, r * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = Math.max(1, 2.5 * (1 - imp));
+      ctx.beginPath();
+      ctx.ellipse(slamX, slamY, r * 0.72, r * 0.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // 3. The Blazing Pixel-Art Greatsword itself!
+    const len = Math.hypot(pose.x - pose.hiltX, pose.y - pose.hiltY);
+    ctx.globalAlpha = fade;
+    ctx.translate(pose.hiltX, pose.hiltY);
+    ctx.rotate(pose.bladeAngle);
+
+    // Outer roaring flame aura hugging the blade
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(4, -8 - flick * 0.6);
+    ctx.lineTo(len * 0.6, -11 + flick * 0.4);
+    ctx.lineTo(len + 10, 0);
+    ctx.lineTo(len * 0.6, 11 - flick * 0.4);
+    ctx.lineTo(4, 8 + flick * 0.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bright orange mid flame tongues
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.moveTo(5, -5.5);
+    ctx.lineTo(len * 0.65, -7 - flick * 0.5);
+    ctx.lineTo(len + 6, 0);
+    ctx.lineTo(len * 0.65, 7 + flick * 0.5);
+    ctx.lineTo(5, 5.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp dark outline hilt & wrapped grip
+    ctx.fillStyle = '#1c120c';
+    ctx.fillRect(-10, -2.5, 10, 5);
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(-9, -1.5, 8, 3);
+    // Golden pommel & crossguard
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(-11, -3, 3, 6);
+    ctx.fillRect(-1, -7, 4, 14);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(0, -6, 2, 12);
+
+    // White-hot glowing greatsword blade core
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(3, -3.5, Math.max(8, len - 4), 7);
+    ctx.fillStyle = '#fefce8';
+    ctx.fillRect(4, -1.5, Math.max(6, len - 6), 3);
+
+    // Pointed blade tip
+    ctx.fillStyle = '#fefce8';
+    ctx.beginPath();
+    ctx.moveTo(len - 2, -3.5);
+    ctx.lineTo(len + 5, 0);
+    ctx.lineTo(len - 2, 3.5);
+    ctx.closePath();
+    ctx.fill();
+
     ctx.restore();
   }
 }

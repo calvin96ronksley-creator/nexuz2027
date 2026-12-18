@@ -1,4 +1,4 @@
-import type { BiomeId, EnemyKind, EquipmentItem, Rarity } from './types';
+import type { BiomeId, ConsumableItem, EnemyKind, EquipmentItem, Rarity, RuneGemItem } from './types';
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -1127,6 +1127,122 @@ export function getItemIconDataUrl(item: EquipmentItem): string {
       '................',
     ];
   }
+
+  drawGrid(ctx, grid, pal, 0, 1);
+  const url = c.toDataURL();
+  iconCache.set(key, url);
+  return url;
+}
+
+export function getRuneGemIconDataUrl(item: RuneGemItem): string {
+  const key = `rg_${item.kind}_${item.rarity}_${item.color}`;
+  const existing = iconCache.get(key);
+  if (existing) return existing;
+
+  const [c, ctx] = makeCanvas(16, 16);
+  const rc = RARITY_COLOR[item.rarity];
+  const pal: Record<string, string> = {
+    o: '#0b0e15',
+    s: '#475569',
+    S: '#334155',
+    d: '#1e293b',
+    g: item.color,
+    h: '#ffffff',
+    r: rc.hi,
+  };
+
+  const grid =
+    item.kind === 'rune'
+      ? [
+          '................',
+          '.....oooooo.....',
+          '...oosSSSssoo...',
+          '..osSSgggSSdso..',
+          '..oSSgghggSSdo..',
+          '..oSSSgggSSSdo..',
+          '..oSSSgSgSSSdo..',
+          '..oSSgggggSSdo..',
+          '..oSSdgSgSdSdo..',
+          '..oSSdgggddSdo..',
+          '..osSddddddsdo..',
+          '...ooddddddoo...',
+          '....oooooooo....',
+          '................',
+        ]
+      : [
+          '................',
+          '......oooo......',
+          '....ooghhgoo....',
+          '...ogghhhgggo...',
+          '..ogghgggggggo..',
+          '..oggggggggggo..',
+          '..oggrggggrggo..',
+          '...oggggggggo...',
+          '....oggggggo....',
+          '.....oggggo.....',
+          '......oggo......',
+          '.......oo.......',
+          '................',
+          '................',
+        ];
+
+  drawGrid(ctx, grid, pal, 0, 1);
+  const url = c.toDataURL();
+  iconCache.set(key, url);
+  return url;
+}
+
+export function getConsumableIconDataUrl(item: ConsumableItem): string {
+  const key = `con_${item.kind}_${item.effect}_${item.color}`;
+  const existing = iconCache.get(key);
+  if (existing) return existing;
+
+  const [c, ctx] = makeCanvas(16, 16);
+  const pal: Record<string, string> = {
+    o: '#0b0e15',
+    c: '#b45309',
+    g: '#e2e8f0',
+    l: item.color,
+    h: '#fef9c3',
+    p: '#e7d5b1',
+    P: '#cbb286',
+    s: '#dc2626',
+  };
+
+  const grid =
+    item.kind === 'potion'
+      ? [
+          '................',
+          '......oooo......',
+          '.....occcco.....',
+          '.....ooccoo.....',
+          '......oggo......',
+          '.....oggggo.....',
+          '....ogllllgo....',
+          '...oglhlllggo...',
+          '...ogllllllgo...',
+          '...ogllllllgo...',
+          '...ooollllooo...',
+          '....oolllloo....',
+          '.....oooooo.....',
+          '................',
+        ]
+      : [
+          '................',
+          '....ooooooooo...',
+          '...oppPPPPpppo..',
+          '..oppppppppppo..',
+          '...oPPPPPPPPo...',
+          '...oppllllppo...',
+          '...oppppppppo...',
+          '...opplllpppo...',
+          '...oppppssppo...',
+          '...oppppssppo...',
+          '..oppppppppppo..',
+          '..oPPPPPPPPPPo..',
+          '...oooooooooo...',
+          '................',
+        ];
 
   drawGrid(ctx, grid, pal, 0, 1);
   const url = c.toDataURL();

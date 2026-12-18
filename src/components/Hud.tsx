@@ -1,13 +1,16 @@
-import { Backpack, FlaskConical, Pause, RotateCw, Volume2, VolumeX, Wind } from 'lucide-react';
+import { Backpack, BookOpen, Flame, FlaskConical, Orbit, Pause, RotateCw, Volume2, VolumeX, Wind } from 'lucide-react';
 import type { HudSnapshot } from '../game/types';
 
 interface HudProps {
   hud: HudSnapshot;
   onToggleInventory: () => void;
+  onOpenBooks: () => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
   onUsePotion: () => void;
   onSpin: () => void;
+  onBurningSlay: () => void;
+  onMeteor: () => void;
   onDash: () => void;
   onInteract: () => void;
   onAttack: () => void;
@@ -17,10 +20,13 @@ interface HudProps {
 export function Hud({
   hud,
   onToggleInventory,
+  onOpenBooks,
   onTogglePause,
   onToggleMute,
   onUsePotion,
   onSpin,
+  onBurningSlay,
+  onMeteor,
   onDash,
   onInteract,
   onAttack,
@@ -29,6 +35,7 @@ export function Hud({
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const stamPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
+  const bookNoticeCount = hud.attributePoints + hud.skillPoints + hud.claimableQuestsCount;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
@@ -90,13 +97,30 @@ export function Hud({
 
           <button
             type="button"
+            onClick={onOpenBooks}
+            title="Heldenbücher öffnen (C)"
+            className="cursor-pointer flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-amber-400/60 hover:bg-slate-700 whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden sm:inline">Bücher (C)</span>
+            {bookNoticeCount > 0 && (
+              <span className="rounded bg-amber-500/25 px-1.5 py-0.2 text-[10px] font-mono font-bold text-amber-300 tabular-nums">
+                {bookNoticeCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleInventory}
             title="Inventar öffnen (I)"
-            className="cursor-pointer flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-amber-400/60 hover:bg-slate-700 whitespace-nowrap"
+            className="cursor-pointer flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-amber-400/60 hover:bg-slate-700 whitespace-nowrap shrink-0"
           >
             <Backpack className="h-3.5 w-3.5 text-amber-300" />
             <span className="hidden sm:inline">Inventar</span>
-            <span className="font-mono text-slate-400 tabular-nums">{hud.inventory.length}/16</span>
+            <span className="font-mono text-slate-400 tabular-nums">
+              {hud.inventory.length + hud.runeGemBag.length + hud.consumableBag.length}/72
+            </span>
           </button>
 
           <button
@@ -183,17 +207,46 @@ export function Hud({
         <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono text-slate-300">
           <div className="flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-[#0d111a]/80 px-2.5 py-1.5">
             <RotateCw className={`h-3.5 w-3.5 ${hud.spinReadyRatio >= 1 ? 'text-amber-300' : 'text-slate-500'}`} />
-            <span>{hud.gamepadConnected ? 'Wirbel (Y/RB)' : 'Wirbel (Rechts/K)'}</span>
+            <span>{hud.gamepadConnected ? 'Wirbel (Y)' : 'Wirbel (Rechts/K)'}</span>
             <span className={hud.spinReadyRatio >= 1 ? 'text-amber-300' : 'text-slate-500'}>
               {hud.spinReadyRatio >= 1 ? 'Bereit' : `${Math.round(hud.spinReadyRatio * 100)}%`}
             </span>
           </div>
+          <div className="flex items-center gap-1.5 rounded-md border border-orange-500/45 bg-[#0d111a]/85 px-2.5 py-1.5">
+            <Flame className={`h-3.5 w-3.5 ${hud.burningSlayReadyRatio >= 1 ? 'text-orange-400' : 'text-slate-500'}`} />
+            <span className={hud.burningSlayReadyRatio >= 1 ? 'text-orange-200' : 'text-slate-400'}>
+              {hud.gamepadConnected ? 'Burning Slay (RB)' : 'Burning Slay (F)'}
+            </span>
+            <span className={hud.burningSlayReadyRatio >= 1 ? 'text-orange-400' : 'text-slate-500'}>
+              {hud.burningSlayReadyRatio >= 1 ? 'Bereit' : `${Math.round(hud.burningSlayReadyRatio * 100)}%`}
+            </span>
+          </div>
+          <div className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 ${
+            hud.meteorAiming
+              ? 'border-red-400 bg-red-950/90'
+              : 'border-red-500/45 bg-[#0d111a]/85'
+          }`}>
+            <Orbit className={`h-3.5 w-3.5 ${hud.meteorReadyRatio >= 1 || hud.meteorAiming ? 'text-red-400' : 'text-slate-500'}`} />
+            <span className={hud.meteorReadyRatio >= 1 || hud.meteorAiming ? 'text-red-200' : 'text-slate-400'}>
+              {hud.meteorAiming
+                ? hud.gamepadConnected ? 'Zielen · Loslassen' : 'Zielen · R loslassen'
+                : hud.gamepadConnected ? 'Meteor (L2)' : 'Meteor (R)'}
+            </span>
+            {!hud.meteorAiming && (
+              <span className={hud.meteorReadyRatio >= 1 ? 'text-red-400' : 'text-slate-500'}>
+                {hud.meteorReadyRatio >= 1 ? 'Bereit' : `${Math.round(hud.meteorReadyRatio * 100)}%`}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-[#0d111a]/80 px-2.5 py-1.5">
             <Wind className={`h-3.5 w-3.5 ${hud.dashReadyRatio >= 1 ? 'text-sky-300' : 'text-slate-500'}`} />
-            <span>{hud.gamepadConnected ? 'Ausweichen (B/LT)' : 'Ausweichen (Shift)'}</span>
+            <span>{hud.gamepadConnected ? 'Ausweichen (B)' : 'Ausweichen (Shift)'}</span>
             <span className={hud.dashReadyRatio >= 1 ? 'text-sky-300' : 'text-slate-500'}>
               {hud.dashReadyRatio >= 1 ? 'Bereit' : `${Math.round(hud.dashReadyRatio * 100)}%`}
             </span>
+          </div>
+          <div className="flex items-center gap-1.5 rounded-md border border-slate-700/70 bg-[#0d111a]/80 px-2.5 py-1.5 text-slate-300">
+            <span>{hud.gamepadConnected ? 'Ziel (R3)' : 'Ziel (Klick/T)'}</span>
           </div>
           {hud.gamepadConnected && (
             <div className="flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-[#0d111a]/80 px-2.5 py-1.5 text-sky-300">
@@ -260,6 +313,20 @@ export function Hud({
               className="h-12 w-12 rounded-md border border-sky-400/60 bg-slate-900/85 text-xs font-bold text-sky-300"
             >
               Dash
+            </button>
+            <button
+              type="button"
+              onClick={onMeteor}
+              className="h-12 w-12 rounded-md border border-red-400/70 bg-red-950/85 text-xs font-bold text-red-200"
+            >
+              Met
+            </button>
+            <button
+              type="button"
+              onClick={onBurningSlay}
+              className="h-12 w-12 rounded-md border border-orange-400/70 bg-orange-950/85 text-xs font-bold text-orange-300"
+            >
+              Slay
             </button>
             <button
               type="button"

@@ -197,6 +197,31 @@ class SoundEngine {
     this.playNoise(0.28, 0.085, 340);
     this.playTone(130, 42, 0.26, 'sawtooth', 0.075);
   }
+
+  public burningSlayCharge(): void {
+    this.playNoise(0.22, 0.055, 750);
+    this.playTone(190, 520, 0.2, 'sawtooth', 0.055);
+  }
+
+  public burningSlaySlam(): void {
+    this.playNoise(0.36, 0.11, 480);
+    this.playTone(170, 45, 0.32, 'sawtooth', 0.095);
+    this.playTone(320, 95, 0.22, 'triangle', 0.07, 0.03);
+    this.playNoise(0.24, 0.06, 1500, 0.05);
+  }
+
+  public meteorWhoosh(): void {
+    this.playNoise(0.52, 0.085, 620);
+    this.playTone(380, 95, 0.5, 'sawtooth', 0.055);
+    this.playTone(210, 75, 0.48, 'triangle', 0.045, 0.04);
+  }
+
+  public meteorImpact(): void {
+    this.playNoise(0.58, 0.14, 290);
+    this.playTone(125, 34, 0.52, 'sawtooth', 0.12);
+    this.playTone(220, 52, 0.4, 'square', 0.07, 0.02);
+    this.playNoise(0.38, 0.08, 1200, 0.04);
+  }
 }
 
 export const sound = new SoundEngine();

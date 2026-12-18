@@ -93,10 +93,10 @@ export function TitleScreen({
           <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-left text-xs text-slate-300 sm:grid-cols-3">
             <div><span className="font-mono font-bold text-amber-300">WASD / Stick</span> Bewegen</div>
             <div><span className="font-mono font-bold text-amber-300">Klick / A / RT</span> Angriff</div>
-            <div><span className="font-mono font-bold text-amber-300">Rechts / Y / RB</span> Wirbelattacke</div>
-            <div><span className="font-mono font-bold text-amber-300">Shift / B / LT</span> Ausweichrolle</div>
-            <div><span className="font-mono font-bold text-amber-300">E / X</span> Öffnen / Aufheben</div>
-            <div><span className="font-mono font-bold text-amber-300">I / View · Q / LB</span> Inventar / Trank</div>
+            <div><span className="font-mono font-bold text-orange-400">F / RB</span> Burning Slay</div>
+            <div><span className="font-mono font-bold text-red-400">L2 / R halten</span> Meteor (AoE)</div>
+            <div><span className="font-mono font-bold text-amber-300">Shift / B</span> Ausweichrolle</div>
+            <div><span className="font-mono font-bold text-amber-300">C / I / Q</span> Bücher / Inventar / Trank</div>
           </div>
         </div>
       </div>

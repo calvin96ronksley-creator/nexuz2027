@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Hud } from './components/Hud';
-import { InventoryModal } from './components/InventoryModal';
+import { GrimoireModal } from './components/GrimoireModal';
 import { GameOverModal, PauseModal, ShrineModal } from './components/OverlayModals';
 import { TitleScreen } from './components/TitleScreen';
 import { NexuzEngine } from './game/engine';
@@ -46,11 +46,14 @@ export default function App() {
       {hud && hud.phase !== 'TITLE' && (
         <Hud
           hud={hud}
-          onToggleInventory={() => engine?.toggleInventory()}
+          onToggleInventory={() => engine?.openBook('inventory')}
+          onOpenBooks={() => engine?.openBook('character')}
           onTogglePause={() => engine?.togglePause()}
           onToggleMute={() => engine?.toggleMute()}
           onUsePotion={() => engine?.usePotion()}
           onSpin={() => engine?.triggerSpin()}
+          onBurningSlay={() => engine?.triggerBurningSlay()}
+          onMeteor={() => engine?.triggerMeteor()}
           onDash={() => engine?.triggerDash()}
           onInteract={() => engine?.triggerInteract()}
           onAttack={() => engine?.triggerAttack()}
@@ -59,12 +62,25 @@ export default function App() {
       )}
 
       {hud && hud.phase === 'INVENTORY' && (
-        <InventoryModal
+        <GrimoireModal
           hud={hud}
           onClose={() => engine?.toggleInventory()}
-          onEquip={(id) => engine?.equipItem(id)}
-          onSell={(id) => engine?.sellItem(id)}
-          onSort={() => engine?.sortInventory()}
+          onSelectTab={(tab) => engine?.setBookTab(tab)}
+          onSetHeroName={(name) => engine?.setHeroName(name)}
+          onUpgradeAttribute={(key) => engine?.upgradeAttribute(key)}
+          onResetAttributes={() => engine?.resetAttributes()}
+          onUpgradeSkill={(skillId) => engine?.upgradeSkill(skillId)}
+          onClaimQuest={(questId) => engine?.claimQuest(questId)}
+          onEquipItem={(id) => engine?.equipItem(id)}
+          onSellItem={(id) => engine?.sellItem(id)}
+          onSortInventory={() => engine?.sortInventory()}
+          onSocketRuneGem={(id) => engine?.socketRuneGem(id)}
+          onUnsocketRuneGem={(idx) => engine?.unsocketRuneGem(idx)}
+          onSellRuneGem={(id) => engine?.sellRuneGem(id)}
+          onSortRuneGem={() => engine?.sortRuneGemBag()}
+          onUseConsumable={(id) => engine?.useConsumable(id)}
+          onSellConsumable={(id) => engine?.sellConsumable(id)}
+          onSortConsumables={() => engine?.sortConsumableBag()}
         />
       )}
 

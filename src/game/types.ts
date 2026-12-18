@@ -40,7 +40,57 @@ export interface EquipmentItem {
   description: string;
 }
 
-export type GroundLootKind = 'equipment' | 'gold' | 'potion' | 'heart' | 'xp_gem';
+export type GroundLootKind = 'equipment' | 'rune_gem' | 'consumable' | 'gold' | 'potion' | 'heart' | 'xp_gem';
+
+export type RuneGemKind = 'rune' | 'gem';
+
+export interface RuneGemStats {
+  attack: number;
+  defense: number;
+  maxHp: number;
+  critChance: number;
+  moveSpeed: number;
+  lifeSteal: number;
+  skillPower: number; // %
+  lootLuck: number;   // %
+}
+
+export interface RuneGemItem {
+  id: string;
+  name: string;
+  kind: RuneGemKind;
+  rarity: Rarity;
+  level: number;
+  value: number;
+  color: string;
+  stats: RuneGemStats;
+  description: string;
+  iconSeed: number;
+}
+
+export type ConsumableKind = 'potion' | 'scroll';
+
+export type ConsumableEffect =
+  | 'heal_small'
+  | 'heal_large'
+  | 'power_elixir'
+  | 'stamina_elixir'
+  | 'xp_scroll'
+  | 'shield_scroll'
+  | 'gold_scroll'
+  | 'luck_scroll';
+
+export interface ConsumableItem {
+  id: string;
+  name: string;
+  kind: ConsumableKind;
+  rarity: Rarity;
+  effect: ConsumableEffect;
+  value: number;
+  quantity: number;
+  color: string;
+  description: string;
+}
 
 export interface GroundLoot {
   id: string;
@@ -53,6 +103,8 @@ export interface GroundLoot {
   vz: number;
   amount?: number;
   item?: EquipmentItem;
+  runeGem?: RuneGemItem;
+  consumable?: ConsumableItem;
   age: number;
 }
 
@@ -168,6 +220,28 @@ export interface SlashEffect {
   comboStep: number;
 }
 
+export interface BurningSlayEffect {
+  x: number;
+  y: number;
+  angle: number;
+  timer: number;
+  duration: number;
+  hitDone: boolean;
+  trail: { tx: number; ty: number; alpha: number }[];
+}
+
+export interface MeteorStrikeEffect {
+  targetX: number;
+  targetY: number;
+  startX: number;
+  startY: number;
+  radius: number;
+  timer: number;       // counts down from fallDuration to 0, then lingers negatively down to -craterDuration
+  fallDuration: number;
+  craterDuration: number;
+  impactDone: boolean;
+}
+
 export interface Particle {
   x: number;
   y: number;
@@ -227,6 +301,8 @@ export interface Player {
   comboStep: number;
   comboResetTimer: number;
   spinCooldown: number;
+  burningSlayCooldown: number;
+  meteorCooldown: number;
   dashTimer: number;
   dashCooldown: number;
   dashVx: number;
@@ -237,16 +313,102 @@ export interface Player {
   isMoving: boolean;
   equipment: Record<EquipmentSlot, EquipmentItem | null>;
   inventory: EquipmentItem[];
+  runeGemBag: RuneGemItem[];
+  socketedRunes: (RuneGemItem | null)[]; // [rune0, rune1, gem0, gem1]
+  consumableBag: ConsumableItem[];
   potionBuffTimer: number;
+  heroName: string;
+  attributes: CharacterAttributes;
+  attributePoints: number;
+  skillPoints: number;
+  skills: Record<SkillId, number>;
+  burningSlayHits: number;
+}
+
+export type BookTab = 'character' | 'skills' | 'quests' | 'inventory' | 'party' | 'guild' | 'friends';
+
+export interface CharacterAttributes {
+  strength: number;     // Stärke: +2 ANG
+  dexterity: number;    // Geschicklichkeit: +1.2% KRIT, +1% Tempo
+  endurance: number;    // Ausdauer: +12 Max LP, +1 VER
+  intelligence: number; // Intelligenz: +6% Skill-Schaden
+  wisdom: number;       // Weisheit: +6 Max Ausdauer, +5% Regen, +4% Heiltrank
+  luck: number;         // Glück: +1.5% Loot-Glück, +2% Gold
+}
+
+export type AttributeKey = keyof CharacterAttributes;
+
+export type SkillId = 'combo' | 'spin' | 'burningSlay' | 'meteor' | 'dash' | 'vitality';
+
+export type QuestKind = 'kills' | 'chests' | 'burningSlay' | 'bosses' | 'gold' | 'floor';
+
+export interface QuestProgress {
+  id: string;
+  title: string;
+  description: string;
+  kind: QuestKind;
+  target: number;
+  progress: number;
+  claimed: boolean;
+  rewardGold: number;
+  rewardXp: number;
+  rewardPotions?: number;
+  rewardSkillPoints?: number;
+  rewardAttrPoints?: number;
+  rewardRarity?: Rarity;
+}
+
+export type MemberRole = 'Krieger' | 'Magier' | 'Waldläufer' | 'Kleriker';
+
+export interface PartyMember {
+  id: string;
+  name: string;
+  role: MemberRole;
+  level: number;
+  isLeader: boolean;
+  isPlayer?: boolean;
+}
+
+export type GuildRank = 'Gildenmeister' | 'Offizier' | 'Veteran' | 'Mitglied';
+
+export interface GuildMember {
+  id: string;
+  name: string;
+  role: MemberRole;
+  rank: GuildRank;
+  level: number;
+  joinedAt: string;
+  isPlayer?: boolean;
+}
+
+export interface GuildState {
+  name: string;
+  tag: string;
+  motto: string;
+  members: GuildMember[];
+}
+
+export interface FriendEntry {
+  id: string;
+  name: string;
+  role: MemberRole;
+  level: number;
+  note: string;
 }
 
 export interface ComputedStats {
   attack: number;
   defense: number;
   maxHp: number;
+  maxStamina: number;
+  staminaRegen: number;
   critChance: number;
   moveSpeedMult: number;
   lifeSteal: number;
+  skillPowerMult: number;
+  potionMult: number;
+  lootLuck: number;
+  goldMult: number;
   weaponElement: WeaponElement;
 }
 
@@ -314,6 +476,9 @@ export interface HudSnapshot {
   stats: ComputedStats;
   equipment: Record<EquipmentSlot, EquipmentItem | null>;
   inventory: EquipmentItem[];
+  runeGemBag: RuneGemItem[];
+  socketedRunes: (RuneGemItem | null)[];
+  consumableBag: ConsumableItem[];
   activeBoss: {
     name: string;
     hp: number;
@@ -325,6 +490,9 @@ export interface HudSnapshot {
   runStats: RunStats;
   muted: boolean;
   spinReadyRatio: number;
+  burningSlayReadyRatio: number;
+  meteorReadyRatio: number;
+  meteorAiming: boolean;
   dashReadyRatio: number;
   shrineUsedHeal: boolean;
   shrineChestPrice: number;
@@ -334,10 +502,25 @@ export interface HudSnapshot {
   savedFloor: number;
   gamepadConnected: boolean;
   gamepadName: string;
+  heroName: string;
+  attributes: CharacterAttributes;
+  attributePoints: number;
+  skillPoints: number;
+  skills: Record<SkillId, number>;
+  quests: QuestProgress[];
+  claimableQuestsCount: number;
+  activeBookTab: BookTab;
 }
 
+export const MAX_PARTY_SIZE = 4;
+export const MAX_GUILD_SIZE = 32;
+
 export const TILE_SIZE = 32; // world pixels per tile (rendered from crisp 16x16 sprites at 2x)
-export const MAX_INVENTORY_SIZE = 16;
+export const MAX_INVENTORY_SIZE = 24;
+export const MAX_EQUIP_BAG_SIZE = 24;
+export const MAX_RUNE_GEM_BAG_SIZE = 24;
+export const MAX_CONSUMABLE_BAG_SIZE = 24;
+export const MAX_CONSUMABLE_STACK = 10;
 
 export const RARITY_META: Record<Rarity, { label: string; color: string; bg: string; border: string; symbol: string }> = {
   common: {
