@@ -1,15 +1,14 @@
-import { desc, eq, sql } from 'drizzle-orm';
+import crypto from 'node:crypto';
+import { and, desc, eq, gt, lt, sql } from 'drizzle-orm';
 import { db } from './index.ts';
-import { chatMessages, users, type StoredCharacterJson } from './schema.ts';
+import { chatMessages, sessions, users, type StoredCharacterJson } from './schema.ts';
 
 export type OnlineRole = 'Krieger' | 'Magier' | 'Waldläufer' | 'Kleriker';
 
 export interface PublicOnlineUser {
   id: string;
   username: string;
-  email: string;
   role: OnlineRole;
-  setupCompleted: boolean;
   createdAt: number;
   lastLoginAt: number;
 }
@@ -23,13 +22,22 @@ export interface StoredChatMessage {
   createdAt: number;
 }
 
-export function createStarterCharacter(username: string, role: OnlineRole): StoredCharacterJson {
-  const roleAttrs: Record<OnlineRole, Record<string, number>> = {
-    Krieger: { strength: 8, dexterity: 5, endurance: 7, intelligence: 3, wisdom: 4, luck: 5 },
-    Magier: { strength: 3, dexterity: 5, endurance: 4, intelligence: 9, wisdom: 6, luck: 5 },
-    Waldläufer: { strength: 5, dexterity: 9, endurance: 5, intelligence: 4, wisdom: 4, luck: 6 },
-    Kleriker: { strength: 5, dexterity: 4, endurance: 6, intelligence: 6, wisdom: 8, luck: 5 },
-  };
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function hashPassword(password: string, saltHex?: string): { hash: string; salt: string } {
+  const salt = saltHex ?? crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { hash, salt };
+}
+
+function verifyPassword(password: string, expectedHashHex: string, saltHex: string): boolean {
+  const derived = crypto.scryptSync(password, saltHex, 64);
+  const expected = Buffer.from(expectedHashHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function createStarterCharacter(username: string, role: OnlineRole = 'Krieger'): StoredCharacterJson {
   return {
     heroName: username,
     role,
@@ -54,7 +62,7 @@ export function createStarterCharacter(username: string, role: OnlineRole): Stor
     goldCollected: 0,
     lootFound: 0,
     chestsOpened: 0,
-    attributes: roleAttrs[role],
+    attributes: { strength: 8, dexterity: 5, endurance: 7, intelligence: 3, wisdom: 4, luck: 5 },
     attributePoints: 0,
     skillPoints: 1,
     skills: {
@@ -70,7 +78,7 @@ export function createStarterCharacter(username: string, role: OnlineRole): Stor
   };
 }
 
-function asValidRole(role: string): OnlineRole {
+export function asValidRole(role: string): OnlineRole {
   if (role === 'Magier' || role === 'Waldläufer' || role === 'Kleriker') return role;
   return 'Krieger';
 }
@@ -93,101 +101,153 @@ export function normalizeCharacter(
 export function toPublicUser(row: typeof users.$inferSelect): PublicOnlineUser {
   return {
     id: row.uid,
-    username: row.username ?? '',
-    email: row.email,
+    username: row.username ?? 'Held',
     role: asValidRole(row.role),
-    setupCompleted: row.setupCompleted,
     createdAt: row.createdAt.getTime(),
     lastLoginAt: row.lastLoginAt.getTime(),
   };
 }
 
-export async function getOrCreateUserByUid(uid: string, email: string): Promise<typeof users.$inferSelect> {
-  try {
-    const starter = createStarterCharacter('Held', 'Krieger');
-    const result = await db
-      .insert(users)
-      .values({
-        uid,
-        email,
-        username: null,
-        role: 'Krieger',
-        setupCompleted: false,
-        characterJson: starter,
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: {
-          email,
-          lastLoginAt: new Date(),
-        },
-      })
-      .returning();
-    return result[0];
-  } catch (error) {
-    console.error('Database user upsert failed:', error);
-    throw new Error('Datenbankfehler. Bitte versuche es später erneut.', { cause: error });
-  }
-}
-
-export async function getUserByUid(uid: string): Promise<typeof users.$inferSelect | null> {
-  try {
-    const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
-    return rows[0] ?? null;
-  } catch (error) {
-    console.error('Database user lookup failed:', error);
-    throw new Error('Datenbankfehler. Bitte versuche es später erneut.', { cause: error });
-  }
-}
-
-export async function completeUserSetup(
-  uid: string,
-  email: string,
+export async function registerAccount(
   username: string,
-  role: OnlineRole,
-): Promise<{ ok: true; user: typeof users.$inferSelect } | { ok: false; code: 'EXISTS'; message: string }> {
+  password: string,
+): Promise<
+  | { ok: true; token: string; user: PublicOnlineUser; character: StoredCharacterJson }
+  | { ok: false; code: 'EXISTS'; message: string }
+> {
   try {
-    // Check case-insensitive duplicate username belonging to a different UID
-    const dup = await db
-      .select({ uid: users.uid })
+    const existing = await db
+      .select({ id: users.id })
       .from(users)
       .where(sql`lower(${users.username}) = lower(${username})`)
       .limit(1);
-    if (dup[0] && dup[0].uid !== uid) {
-      return { ok: false, code: 'EXISTS', message: 'Dieser Spielername ist bereits vergeben.' };
+
+    if (existing[0]) {
+      return { ok: false, code: 'EXISTS', message: 'Dieser Nutzername ist bereits vergeben.' };
     }
 
-    const existing = await getOrCreateUserByUid(uid, email);
-    const starter = existing.setupCompleted
-      ? normalizeCharacter(existing.characterJson, username, role)
-      : createStarterCharacter(username, role);
+    const uid = crypto.randomUUID();
+    const { hash, salt } = hashPassword(password);
+    const starter = createStarterCharacter(username, 'Krieger');
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
-    const updated = await db
-      .update(users)
-      .set({
-        username,
-        role,
-        setupCompleted: true,
-        characterJson: starter,
-        lastLoginAt: new Date(),
-      })
-      .where(eq(users.uid, uid))
-      .returning();
+    const created = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(users)
+        .values({
+          uid,
+          email: '',
+          username,
+          passwordHash: hash,
+          salt,
+          role: 'Krieger',
+          setupCompleted: true,
+          characterJson: starter,
+          lastLoginAt: new Date(),
+        })
+        .returning();
 
-    return { ok: true, user: updated[0] };
+      await tx.insert(sessions).values({
+        token,
+        userId: row.id,
+        expiresAt,
+      });
+
+      return row;
+    });
+
+    return {
+      ok: true,
+      token,
+      user: toPublicUser(created),
+      character: starter,
+    };
   } catch (error: unknown) {
     const pgCode =
       (error as { code?: string; cause?: { code?: string } })?.code ||
       (error as { cause?: { code?: string } })?.cause?.code;
     if (pgCode === '23505') {
-      return { ok: false, code: 'EXISTS', message: 'Dieser Spielername ist bereits vergeben.' };
+      return { ok: false, code: 'EXISTS', message: 'Dieser Nutzername ist bereits vergeben.' };
     }
-    console.error('Database setup profile failed:', error);
-    throw new Error('Datenbankfehler beim Erstellen des Helden.', { cause: error });
+    console.error('Database register failed:', error);
+    throw new Error('Registrierung fehlgeschlagen. Bitte versuche es später erneut.', { cause: error });
   }
 }
 
-export async function saveCharacterByUid(uid: string, character: StoredCharacterJson): Promise<void> {
+export async function loginAccount(
+  username: string,
+  password: string,
+): Promise<
+  | { ok: true; token: string; user: PublicOnlineUser; character: StoredCharacterJson }
+  | { ok: false; message: string }
+> {
+  try {
+    const rows = await db
+      .select()
+      .from(users)
+      .where(sql`lower(${users.username}) = lower(${username})`)
+      .limit(1);
+
+    const user = rows[0];
+    if (!user || !user.passwordHash || !user.salt || !verifyPassword(password, user.passwordHash, user.salt)) {
+      return { ok: false, message: 'Ungültiger Nutzername oder falsches Passwort.' };
+    }
+
+    const now = new Date();
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+
+    await db.transaction(async (tx) => {
+      await tx.delete(sessions).where(lt(sessions.expiresAt, now));
+      await tx.update(users).set({ lastLoginAt: now }).where(eq(users.id, user.id));
+      await tx.insert(sessions).values({
+        token,
+        userId: user.id,
+        expiresAt,
+      });
+    });
+
+    const role = asValidRole(user.role);
+    const heroName = user.username ?? username;
+    return {
+      ok: true,
+      token,
+      user: { ...toPublicUser(user), lastLoginAt: now.getTime() },
+      character: normalizeCharacter(user.characterJson, heroName, role),
+    };
+  } catch (error) {
+    console.error('Database login failed:', error);
+    throw new Error('Anmeldung fehlgeschlagen. Bitte versuche es später erneut.', { cause: error });
+  }
+}
+
+export async function getUserBySessionToken(token: string): Promise<typeof users.$inferSelect | null> {
+  if (!token || token.length < 32 || token.length > 128) return null;
+  try {
+    const rows = await db
+      .select({ user: users })
+      .from(sessions)
+      .innerJoin(users, eq(sessions.userId, users.id))
+      .where(and(eq(sessions.token, token), gt(sessions.expiresAt, new Date())))
+      .limit(1);
+    return rows[0]?.user ?? null;
+  } catch (error) {
+    console.error('Database session lookup failed:', error);
+    throw new Error('Sitzung konnte nicht geprüft werden.', { cause: error });
+  }
+}
+
+export async function logoutSession(token: string): Promise<void> {
+  if (!token) return;
+  try {
+    await db.delete(sessions).where(eq(sessions.token, token));
+  } catch (error) {
+    console.error('Database logout failed:', error);
+  }
+}
+
+export async function saveCharacterByUserId(userId: number, character: StoredCharacterJson): Promise<void> {
   try {
     await db
       .update(users)
@@ -195,7 +255,7 @@ export async function saveCharacterByUid(uid: string, character: StoredCharacter
         characterJson: character,
         lastLoginAt: new Date(),
       })
-      .where(eq(users.uid, uid));
+      .where(eq(users.id, userId));
   } catch (error) {
     console.error('Database character save failed:', error);
     throw new Error('Charakter konnte nicht gespeichert werden.', { cause: error });

@@ -4,16 +4,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import { adminAuth } from './src/lib/firebase-admin.ts';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { extractBearerToken, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
-  completeUserSetup,
-  getOrCreateUserByUid,
+  asValidRole,
   getRecentChatMessages,
-  getUserByUid,
+  getUserBySessionToken,
+  loginAccount,
+  logoutSession,
   normalizeCharacter,
   recordChatMessage,
-  saveCharacterByUid,
+  registerAccount,
+  saveCharacterByUserId,
   toPublicUser,
   type OnlineRole,
 } from './src/db/repository.ts';
@@ -23,7 +24,6 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const VALID_ROLES = new Set<OnlineRole>(['Krieger', 'Magier', 'Waldläufer', 'Kleriker']);
 const USERNAME_RE = /^[a-zA-Z0-9ÄÖÜäöüß_-]{3,20}$/;
 const ZONE_RE = /^(town|floor_[1-9][0-9]{0,2})$/;
 const VALID_FACING = new Set(['down', 'up', 'left', 'right']);
@@ -37,10 +37,6 @@ function clampInt(val: unknown, fallback: number, min: number, max: number): num
 function sanitizeArray(val: unknown, maxLen: number): unknown[] {
   if (!Array.isArray(val)) return [];
   return val.slice(0, maxLen);
-}
-
-function asValidRole(role: string): OnlineRole {
-  return VALID_ROLES.has(role as OnlineRole) ? (role as OnlineRole) : 'Krieger';
 }
 
 function sanitizeCharacterPayload(
@@ -117,9 +113,23 @@ function sanitizeCharacterPayload(
   };
 }
 
+// Simple in-memory rate limiter for auth endpoints
+const authAttempts = new Map<string, { count: number; resetAt: number }>();
+function checkAuthRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = authAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    authAttempts.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 25) return false;
+  entry.count += 1;
+  return true;
+}
+
 interface ActivePlayerState {
   dbId: number;
-  id: string; // Firebase UID
+  id: string;
   username: string;
   role: OnlineRole;
   level: number;
@@ -196,71 +206,101 @@ async function startServer(): Promise<void> {
     res.json({ count: list.length, players: list });
   });
 
-  app.get('/api/character', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? '';
-      const row = await getOrCreateUserByUid(uid, email);
-      const role = asValidRole(row.role);
-      const character = normalizeCharacter(row.characterJson, row.username ?? 'Held', role);
-      res.json({
-        user: toPublicUser(row),
-        character,
-        needsSetup: !row.setupCompleted || !row.username,
-      });
-    } catch (error) {
-      console.error('Failed to load character:', error);
-      const message = error instanceof Error ? error.message : 'Charakter konnte nicht geladen werden.';
-      res.status(500).json({ error: message });
+  app.post('/api/auth/register', async (req, res) => {
+    if (!checkAuthRateLimit(req.ip || 'local')) {
+      res.status(429).json({ error: 'Zu viele Anfragen. Bitte warte kurz.' });
+      return;
     }
-  });
 
-  app.post('/api/character/setup', requireAuth, async (req: AuthRequest, res) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!USERNAME_RE.test(username)) {
+      res.status(400).json({ error: 'Nutzername: 3–20 Zeichen (Buchstaben, Zahlen, _ oder -).' });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'Passwort muss mindestens 6 Zeichen lang sein.' });
+      return;
+    }
+
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? '';
-      const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
-      const roleRaw = typeof req.body?.role === 'string' ? req.body.role : 'Krieger';
-      const role = asValidRole(roleRaw);
-
-      if (!USERNAME_RE.test(username)) {
-        res.status(400).json({ error: 'Spielername: 3–20 Zeichen (Buchstaben, Zahlen, _ oder -).' });
-        return;
-      }
-
-      const result = await completeUserSetup(uid, email, username, role);
+      const result = await registerAccount(username, password);
       if (!result.ok) {
         res.status(409).json({ error: result.message });
         return;
       }
-
-      const savedRole = asValidRole(result.user.role);
-      res.status(200).json({
-        user: toPublicUser(result.user),
-        character: normalizeCharacter(result.user.characterJson, result.user.username ?? username, savedRole),
-        needsSetup: false,
+      res.status(201).json({
+        token: result.token,
+        user: result.user,
+        character: result.character,
       });
     } catch (error) {
-      console.error('Failed to setup character:', error);
-      const message = error instanceof Error ? error.message : 'Held konnte nicht erstellt werden.';
+      console.error('Register endpoint error:', error);
+      const message = error instanceof Error ? error.message : 'Registrierung fehlgeschlagen.';
       res.status(500).json({ error: message });
     }
   });
 
-  app.put('/api/character', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/auth/login', async (req, res) => {
+    if (!checkAuthRateLimit(req.ip || 'local')) {
+      res.status(429).json({ error: 'Zu viele Anfragen. Bitte warte kurz.' });
+      return;
+    }
+
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!username || !password) {
+      res.status(400).json({ error: 'Bitte Nutzername und Passwort eingeben.' });
+      return;
+    }
+
     try {
-      const uid = req.user!.uid;
-      const user = await getUserByUid(uid);
-      if (!user || !user.setupCompleted || !user.username) {
-        res.status(400).json({ error: 'Bitte erstelle zuerst deinen Helden.' });
+      const result = await loginAccount(username, password);
+      if (!result.ok) {
+        res.status(401).json({ error: result.message });
         return;
       }
-      const role = asValidRole(user.role);
-      const current = normalizeCharacter(user.characterJson, user.username, role);
-      const sanitized = sanitizeCharacterPayload(req.body?.character, user.username, role, current);
-      await saveCharacterByUid(uid, sanitized);
+      res.json({
+        token: result.token,
+        user: result.user,
+        character: result.character,
+      });
+    } catch (error) {
+      console.error('Login endpoint error:', error);
+      const message = error instanceof Error ? error.message : 'Anmeldung fehlgeschlagen.';
+      res.status(500).json({ error: message });
+    }
+  });
 
-      const active = activePlayers.get(uid);
+  app.post('/api/auth/logout', async (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      await logoutSession(token);
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/character', requireAuth, (req: AuthRequest, res) => {
+    const user = req.dbUser!;
+    const role = asValidRole(user.role);
+    res.json({
+      user: toPublicUser(user),
+      character: normalizeCharacter(user.characterJson, user.username ?? 'Held', role),
+    });
+  });
+
+  app.put('/api/character', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = req.dbUser!;
+      const role = asValidRole(user.role);
+      const username = user.username ?? 'Held';
+      const current = normalizeCharacter(user.characterJson, username, role);
+      const sanitized = sanitizeCharacterPayload(req.body?.character, username, role, current);
+      await saveCharacterByUserId(user.id, sanitized);
+
+      const active = activePlayers.get(user.uid);
       if (active) {
         active.level = sanitized.level;
       }
@@ -298,11 +338,10 @@ async function startServer(): Promise<void> {
           return;
         }
         try {
-          const decoded = await adminAuth.verifyIdToken(msg.token);
-          const user = await getUserByUid(decoded.uid);
-          if (!user || !user.setupCompleted || !user.username) {
-            ws.send(JSON.stringify({ type: 'error', message: 'Held noch nicht eingerichtet.' }));
-            ws.close(4003, 'Profile incomplete');
+          const user = await getUserBySessionToken(msg.token);
+          if (!user || !user.username) {
+            ws.send(JSON.stringify({ type: 'error', message: 'Sitzung ungültig.' }));
+            ws.close(4003, 'Invalid session');
             return;
           }
           clearTimeout(authTimeout);
